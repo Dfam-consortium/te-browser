@@ -104,7 +104,7 @@ test('SVG context escapes text, nests clips and restores state', () => {
 test('Groups view: one group is a sentence, not a copy of the depth track', () => {
     const track = (groupBy, m) => new MsaTrack({mode: 'groups', groupBy}, {msa: m})
     const same = msa('ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC')
-    for (const [by, text] of [['none', /No linked variants found: all 2 seq/], ['variants', /No linked variants/], ['divergence', /same divergence/], ['start', /same part/]]) {
+    for (const [by, text] of [[undefined, /No linked variants found: all 2 seq/], ['variants', /No linked variants/], ['divergence', /same divergence/], ['start', /same part/]]) {
         const t = track(by, same)
         assert.match(t.ungrouped(), text)
         assert.deepEqual(t.legend(), [])
@@ -115,4 +115,16 @@ test('Groups view: one group is a sentence, not a copy of the depth track', () =
     assert.equal(starts.ungrouped(), '')
     assert.equal(starts.contentHeight(), 2 * 58 + 4)
     assert.equal(starts.legend().length, 3)
+})
+
+test('Only the Groups view groups; the other views sort', () => {
+    const labels = mode => new MsaTrack({mode}, {msa: msa('ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC')}).controls().map(c => c.label)
+    assert.deepEqual(labels('groups'), ['View', 'Group'])
+    for (const mode of ['overview', 'differences', 'residues']) {
+        assert.ok(!labels(mode).includes('Group') && labels(mode).includes('Sort'), mode)
+    }
+    const t = new MsaTrack({mode: 'overview', sortBy: 'start', groupBy: 'divergence'}, {msa: msa('ACGTACGTAC', 'ACGTACGTAC', 'ACCTACGTAC')})
+    assert.equal(t.groups().length, 1)
+    t.mode = 'groups'
+    assert.equal(t.groups().length, 2)
 })

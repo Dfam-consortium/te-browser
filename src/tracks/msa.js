@@ -19,8 +19,8 @@ export class MsaTrack extends Track {
         this.msa = browser.msa
         const big = this.msa.rows.length > 100
         this.mode = config.mode || (big ? 'overview' : 'differences')
-        this.groupBy = config.groupBy || (big ? 'variants' : 'none')
-        this.sortBy = config.sortBy || 'start'
+        this.groupBy = config.groupBy || 'variants'     // the Groups view only; elsewhere the sort decides
+        this.sortBy = config.sortBy || (big ? 'variants' : 'start')
         this.colorBy = config.colorBy || 'change'
         this.rowHeight = config.rowHeight || (big ? 5 : 11)
         this.pack = !!config.pack
@@ -45,16 +45,15 @@ export class MsaTrack extends Track {
         const change = (key, f) => v => { this[key] = v; this.version++; f?.(v) }
         const list = [{type: 'segment', label: 'View', primary: true, value: this.mode, options: MsaTrack.modes, set: v => this.setMode(v)}]
         if (this.mode === 'fragments') return list
-        list.push({
-            type: 'select', label: 'Group', value: this.mode === 'groups' && this.groupBy === 'none' ? 'variants' : this.groupBy,
-            options: [...(this.mode === 'groups' ? [] : [['none', 'None']]), ['variants', 'Linked variants'], ['divergence', 'Divergence'], ['start', '5′ start']],
-            set: change('groupBy')
-        })
-        if (this.mode === 'groups') return list
+        if (this.mode === 'groups') {
+            const options = [['variants', 'Linked variants'], ['divergence', 'Divergence'], ['start', '5′ start']]
+            list.push({type: 'select', label: 'Group', value: this.groupBy, options, set: change('groupBy')})
+            return list
+        }
         const base = /^base:(\d+)$/.exec(this.sortBy)
         list.push({
             type: 'select', label: 'Sort', value: this.sortBy, set: change('sortBy'),
-            options: [['start', 'Start'], ['divergence', 'Divergence'], ['length', 'Length'], ['strand', 'Strand'], ['name', 'Name'], ['file', 'File order'],
+            options: [['variants', 'Linked variants'], ['start', 'Start'], ['divergence', 'Divergence'], ['length', 'Length'], ['strand', 'Strand'], ['name', 'Name'], ['file', 'File order'],
                 ...(base ? [[this.sortBy, `Base at ${Number(base[1]) + 1}`]] : [])]
         })
         if (this.mode === 'overview') {
@@ -87,7 +86,7 @@ export class MsaTrack extends Track {
     // ---- Row order ------------------------------------------------------------------------------
 
     groups() {
-        const by = this.mode === 'groups' && this.groupBy === 'none' ? 'variants' : this.groupBy
+        const by = this.mode === 'groups' ? this.groupBy : this.sortBy === 'variants' ? 'variants' : 'none'
         return this.groupCache[by] ??= this.#makeGroups(by).filter(g => g.rows.length)
     }
 
@@ -159,6 +158,7 @@ export class MsaTrack extends Track {
             return (a, b) => rank(a) - rank(b)
         }
         return {
+            variants: (a, b) => a.start - b.start || b.end - a.end,     // within a group
             start: (a, b) => a.start - b.start || b.end - a.end,
             divergence: (a, b) => a.divergence - b.divergence,
             length: (a, b) => (b.end - b.start) - (a.end - a.start),
