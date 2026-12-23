@@ -29,7 +29,7 @@ export class TEBrowser {
     constructor(container, config = {}) {
         this.config = config
         this.tracks = []
-        this.crosshair = config.crosshair !== false
+        this.crosshair = !!config.crosshair
         this.minInsertion = config.insertions          // undefined = insertion columns hidden
         if (!document.getElementById('teb-style')) document.head.append(el('style', {id: 'teb-style', textContent: CSS}))
         this.#buildShell(container)

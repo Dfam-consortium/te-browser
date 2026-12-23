@@ -34,7 +34,7 @@ Track objects written for `dfam_igv.js` (`annotation`, `chain`, `selfpair` with 
 | `consensus` | A sequence, when there is no alignment |
 | `msa` | Initial alignment settings: `mode`, `groupBy`, `sortBy`, `colorBy`, `rowHeight`, `smooth`, `pack`, `inView`, `height` |
 | `insertions` | Show insertion columns present in at least this share of sequences (0 to 1) |
-| `crosshair` | `false` to start with it off |
+| `crosshair` | `true` to start with the crosshair on; the Crosshair button switches it |
 | `openFiles` | `false` hides "Open…" and turns off drag and drop |
 
 `dfamTracks({tandemRepeats, selfAlignments, relationships, proteins})` turns records from the Dfam API into tracks.
