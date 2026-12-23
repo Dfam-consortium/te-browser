@@ -65,6 +65,12 @@ Divergence is mismatches over aligned bases, leaving out C to T and G to A at co
 
 The `selfpair` track takes pairwise alignments of the consensus to itself: `{pstart, pend, sstart, send, strand, identity?}`, 0-based half-open. The cartoon view works out the structure behind them (`src/repeats.js`): tandem arrays, repeats with two or more copies and their directions, terminal repeats, and palindromes. Unit lengths are estimates, measured from the consensus. A forward record whose two halves are the same interval is read as a whole tandem array, which is how the Dfam API's `self_alignments` endpoint reports three or more units by default. Ask it for `?collapse=false` to get every pair; that gives better structures. The API's positions are 1-based, so subtract 1 from `start`, `pstart` and `sstart`. The dot plot view draws the alignments themselves.
 
+## Alignments to other families
+
+The `chain` track draws fragments joined into chains, after the RepeatMasker track of the UCSC Genome Browser. The numbers above a fragment's edges are its start and end in the other family. Raised dashed lines are bases of the other family that are not aligned: beyond the ends, and between fragments. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale, and an outer one ends in an arrow. A peak between two fragments means that the other family skips no bases there, so the gap is extra sequence in the consensus.
+
+Features with several `components` are drawn as supplied. Separate hits to the same family are joined when they are in the same order in both sequences (`src/chain.js`); this uses positions only, so it is not RepeatMasker's joining. Turn it off with "Join fragments" in the options, or with `join: false`.
+
 ## Arranging tracks
 
 Drag a track by the dots at the left of its title to reorder it, or focus the dots and press the up and down arrow keys. The ruler stays at the top. The × hides a track; the Tracks menu brings it back. Saved images have the same order and leave out hidden tracks. Any track config takes `hidden: true`.

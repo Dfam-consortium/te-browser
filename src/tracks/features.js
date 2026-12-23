@@ -1,5 +1,6 @@
 import {Track} from './track.js'
 import {classify, consensusCodes, MATCH, AMBIGUOUS} from '../msa.js'
+import {joinFragments, gapBetween} from '../chain.js'
 import {findStructures, describeStructure} from '../repeats.js'
 import {FONT, MONO, INK, INK2, DEL, INS, GRID, classColor, classOf} from '../theme.js'
 
@@ -38,7 +39,9 @@ export class FeatureTrack extends Track {
     }
     color(f) { return this.colorBy === 'supplied' && f.color ? f.color : classColor(f.name) }
 
-    get rowH() { return this.display === 'compact' ? BOX + 2 : BOX + 17 }
+    get rowH() { return this.display === 'compact' ? BOX + 2 : this.boxTop + BOX + 4 }
+    /** Where the boxes start in a row; labels go above */
+    get boxTop() { return this.display === 'compact' ? 0 : 13 }
     label(f) { return f.name || '' }
     /** Pixels needed left and right of the box, given its extent and the width of the whole consensus */
     margins() { return [0, 0] }
@@ -52,11 +55,12 @@ export class FeatureTrack extends Track {
             length: (a, b) => (b.end - b.start) - (a.end - a.start), name: (a, b) => (a.name || '').localeCompare(b.name || '')
         }[this.sortBy]
         const rows = [], items = [], total = view.axis.columns * view.scale
-        measure.font = `10px ${FONT}`
         for (const f of [...this.visible()].sort(order)) {
             const x0 = view.axis.x0(f.start) * view.scale, x1 = Math.max(x0 + 2, view.axis.x1(f.end) * view.scale)
-            const [l, r] = this.display === 'compact' ? [0, 0] : this.margins(f, x0, x1, total)
-            const text = this.label(f, x0, x1, total), width = this.display === 'compact' ? 0 : measure.measureText(text).width
+            const [l, r] = this.display === 'compact' ? [0, 0] : this.margins(f, x0, x1, total, view.scale)
+            const text = this.label(f, x0, x1, total, view.scale)
+            measure.font = `10px ${FONT}`
+            const width = this.display === 'compact' ? 0 : measure.measureText(text).width
             // A label that would run off the end is shifted left
             const lx = Math.max(0, Math.min(x0, total - width))
             const a = Math.min(x0 - l, width ? lx : x0), b = Math.max(x1 + r, lx + width) + 6
@@ -77,11 +81,11 @@ export class FeatureTrack extends Track {
         for (const it of this.layout(view).items) {
             const y = it.row * this.rowH - top + 2
             if (y > height || y + this.rowH < 0 || origin + it.b < view.left || origin + it.a > view.right) continue
-            const boxY = expanded ? y + 13 : y, x0 = origin + it.x0, x1 = origin + it.x1
+            const boxY = y + this.boxTop, x0 = origin + it.x0, x1 = origin + it.x1
             ctx.fillStyle = this.color(it.f)
             this.drawBody(ctx, it.f, x0, x1, boxY, view)
             if (!expanded) continue
-            this.drawMargins(ctx, it.f, x0, x1, boxY + BOX / 2, it)
+            this.drawMargins(ctx, it.f, x0, x1, boxY, it, view)
             if (it.width) {
                 ctx.font = `10px ${FONT}`
                 ctx.textAlign = 'left'
@@ -135,15 +139,29 @@ export class FeatureTrack extends Track {
 
 const measure = typeof document === 'undefined' ? {measureText: t => ({width: t.length * 6})} : document.createElement('canvas').getContext('2d')
 
+const LANE = 6              // the raised line of unaligned bases, above the top of the boxes
+const TO_SCALE = 60         // longest arm drawn to scale, in pixels
+const VISIBLE = 4           // shorter arms are left out
+const bp = n => `${n.toLocaleString('en-US')}bp`
+const smallWidth = text => { measure.font = `9px ${FONT}`; return measure.measureText(text).width }
+
 /**
- * Alignments of other families to this consensus. Feature-level ostart/oend are 1-based and always on
- * the other family's forward strand; component ostart is 0-based (as DfamTEBrowser writes them).
+ * Alignments of other families to this consensus, drawn like the RepeatMasker track of the UCSC browser:
+ * a chain of fragments, with what is not aligned in the other family as a dashed line raised above them.
+ * A line without a number is to scale. A number means that it is not.
+ *
+ *        464      1053 ---981bp-->
+ *        [ > > > > > ]
+ *
+ * Feature-level ostart/oend are 1-based and always on the other family's forward strand; component
+ * ostart is 0-based (as DfamTEBrowser writes them).
  */
 export class ChainTrack extends FeatureTrack {
     constructor(config, browser) {
         super({sortBy: 'score', ...config}, browser)
         this.filter = config.filterMode === 'SHOWALL' ? 'all' : 'top'
         this.overlap = config.filterOverlapThreshold ?? 0.8
+        this.join = config.join !== false
         this.codes = consensusCodes(browser.consensus)
     }
     controls() {
@@ -151,22 +169,32 @@ export class ChainTrack extends FeatureTrack {
         return [
             {type: 'select', label: 'Show', value: this.filter, options: [['top', 'Top hits'], ['all', 'All hits']], set: set('filter')},
             {type: 'select', label: 'Sort', value: this.sortBy, options: [['score', 'Score'], ['length', 'Length'], ['position', 'Position'], ['name', 'Name']], set: set('sortBy')},
+            {type: 'toggle', label: 'Join fragments', title: 'Join hits to the same family that are in the same order in both sequences', value: this.join, set: set('join')},
             ...super.controls()
         ]
     }
+    get boxTop() { return this.display === 'compact' ? 0 : 24 }
     summary() {
-        const n = this.visible().length
-        return this.filter === 'top' ? `${n} top hits of ${this.features.length}` : `${n} hits`
+        const n = this.visible().length, all = this.chains().length
+        return this.filter === 'top' ? `${n} top hits of ${all}` : `${n} hits`
     }
+    chains() {
+        if (!this.join) return this.features
+        if (this.joined?.of !== this.features) this.joined = {of: this.features, list: joinFragments(this.features)}
+        return this.joined.list
+    }
+    static parts(f) { return f.components?.length ? f.components : [{start: f.start, end: f.end, ostart: f.ostart - 1, oend: f.oend}] }
     /** Top hits: drop a hit when a better one covers most of it. */
     visible() {
-        if (this.filter === 'all') return this.features
-        if (this.top?.of === this.features) return this.top.list
-        const list = []
-        for (const f of [...this.features].sort((a, b) => (b.score || 0) - (a.score || 0))) {
-            if (!list.some(g => Math.min(f.end, g.end) - Math.max(f.start, g.start) >= this.overlap * (f.end - f.start))) list.push(f)
+        const all = this.chains()
+        if (this.filter === 'all') return all
+        if (this.top?.of === all) return this.top.list
+        const list = [], size = f => ChainTrack.parts(f).reduce((n, p) => n + p.end - p.start, 0)
+        const shared = (f, g) => ChainTrack.parts(f).reduce((n, p) => n + ChainTrack.parts(g).reduce((m, q) => m + Math.max(0, Math.min(p.end, q.end) - Math.max(p.start, q.start)), 0), 0)
+        for (const f of [...all].sort((a, b) => (b.score || 0) - (a.score || 0))) {
+            if (!list.some(g => shared(f, g) >= this.overlap * size(f))) list.push(f)
         }
-        this.top = {of: this.features, list}
+        this.top = {of: all, list}
         return list
     }
     /** Unaligned bases of the other family beyond the left and right ends, as drawn. */
@@ -174,52 +202,118 @@ export class ChainTrack extends FeatureTrack {
         const before = f.ostart - 1, after = f.osize - f.oend
         return f.strand === '-' ? [after, before] : [before, after]
     }
-    margins(f, x0, x1, total) {
+    /** Width of the arm for n unaligned bases */
+    static arm(n, scale) { return n * scale <= TO_SCALE ? n * scale : 30 + smallWidth(bp(n)) }
+    margins(f, x0, x1, total, scale) {
         return ChainTrack.unaligned(f).map((n, i) => {
-            const w = 26 + 6 * String(n).length
-            return n > 0 && (i ? x1 + w <= total : x0 >= w) ? w : 0
+            const w = n > 0 ? ChainTrack.arm(n, scale) : 0
+            return w >= VISIBLE && (i ? x1 + w + 2 <= total : x0 >= w + 2) ? w : 0
         })
     }
-    /** At the ends of the consensus there is no room for an arm, so the number joins the label */
-    label(f, x0, x1, total) {
-        const [l, r] = ChainTrack.unaligned(f), [ml, mr] = this.margins(f, x0, x1, total)
-        return `${l > 0 && !ml ? `← ${l}\u00a0 ` : ''}${f.name || ''}${r > 0 && !mr ? `\u00a0 ${r} →` : ''}`
+    /** At the ends of the consensus there is no room for an arm, so its number joins the label */
+    label(f, x0, x1, total, scale) {
+        const [l, r] = ChainTrack.unaligned(f), [ml, mr] = this.margins(f, x0, x1, total, scale)
+        const cut = (n, m) => n > 0 && !m && n * scale >= VISIBLE
+        return `${cut(l, ml) ? `← ${bp(l)}\u00a0 ` : ''}${f.name || ''}${cut(r, mr) ? `\u00a0 ${bp(r)} →` : ''}`
     }
-    drawMargins(ctx, f, x0, x1, y, it) {
-        const [left, right] = ChainTrack.unaligned(f)
+    #dashes(ctx, x0, x1, y) {
+        ctx.setLineDash([3, 2])
+        ctx.beginPath()
+        ctx.moveTo(x0, y)
+        ctx.lineTo(x1, y)
+        ctx.stroke()
+        ctx.setLineDash([])
+    }
+    /** Dashes with the number in the middle */
+    #numbered(ctx, x0, x1, y, n) {
+        const text = bp(n), w = smallWidth(text), m = (x0 + x1) / 2
+        this.#dashes(ctx, x0, m - w / 2 - 2, y)
+        this.#dashes(ctx, m + w / 2 + 2, x1, y)
+        ctx.fillStyle = INK2
+        ctx.font = `9px ${FONT}`
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'middle'
+        ctx.fillText(text, m, y + 0.5)
+    }
+    #path(ctx, ...points) {
+        ctx.beginPath()
+        points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))
+        ctx.stroke()
+    }
+    /** The arms: to scale and ending in a bar, or numbered and ending in an arrow */
+    drawMargins(ctx, f, x0, x1, top, it, view) {
+        const y = top - LANE, [left, right] = ChainTrack.unaligned(f)
+        ctx.strokeStyle = INK2
+        ctx.lineWidth = 1
+        for (const [n, x, d, w] of [[left, x0, -1, it.l], [right, x1, 1, it.r]]) {
+            if (!w) continue
+            const end = x + d * w, s = Math.min(x, end), e = Math.max(x, end)
+            this.#path(ctx, [x, top], [x, y])
+            if (n * view.scale <= TO_SCALE) {
+                this.#dashes(ctx, s, e, y)
+                this.#path(ctx, [end, y - 3], [end, y + 3])
+            } else {
+                this.#numbered(ctx, s, e, y, n)
+                this.#path(ctx, [end - d * 4, y - 3], [end, y], [end - d * 4, y + 3])
+            }
+        }
+        this.drawPositions(ctx, f, y, view)
+    }
+    /**
+     * How the bases between two fragments are drawn: `peak` when the other family skips none (or repeats
+     * some), otherwise a raised line from `a` to `b`, which is wider or narrower than the gap below it.
+     */
+    static between(p, q, strand, view) {
+        const {gap, unaligned} = gapBetween(p, q, strand), x0 = view.x1(p.end), x1 = view.x0(q.start)
+        if (unaligned <= 0) return {x0, x1, unaligned, peak: true, over: x0 > x1 ? (x0 - x1) / 2 + 3 : 0}
+        const mid = (x0 + x1) / 2, width = unaligned * view.scale
+        const spread = 0.3 * Math.min(view.x1(p.end) - view.x0(p.start), view.x1(q.end) - view.x0(q.start))
+        const room = Math.max(0, x1 - x0) + 2 * spread, need = smallWidth(bp(unaligned)) + 20
+        const scaled = width <= Math.max(x1 - x0, Math.min(room, TO_SCALE))
+        const w = scaled ? width : Math.min(room, Math.max(need, x1 - x0 + 12))
+        return {x0, x1, gap, unaligned, scaled, a: mid - w / 2, b: mid + w / 2, fits: w >= need, over: Math.max(0, x0 - (mid - w / 2))}
+    }
+    drawJoin(ctx, p, q, f, top, view) {
+        const j = ChainTrack.between(p, q, f.strand, view), y = top - LANE
+        ctx.strokeStyle = INK2
+        ctx.lineWidth = 1
+        if (j.peak) return this.#path(ctx, [j.x0, top], [(j.x0 + j.x1) / 2, y], [j.x1, top])
+        this.#path(ctx, [j.x0, top], [j.a, y])
+        this.#path(ctx, [j.x1, top], [j.b, y])
+        if (j.scaled) this.#dashes(ctx, j.a, j.b, y)
+        else if (j.fits) this.#numbered(ctx, j.a, j.b, y, j.unaligned)
+        else {      // no room for the number: two strokes say that the line is not to scale
+            const m = (j.a + j.b) / 2
+            if (j.b - j.a > 10) { this.#dashes(ctx, j.a, m - 3, y); this.#dashes(ctx, m + 3, j.b, y) }
+            this.#path(ctx, [m - 3, y + 3], [m, y - 3])
+            this.#path(ctx, [m, y + 3], [m + 3, y - 3])
+        }
+    }
+    /** Where each fragment starts and ends in the other family, above its edges */
+    drawPositions(ctx, f, y, view) {
+        const parts = ChainTrack.parts(f), joins = parts.slice(1).map((q, i) => ChainTrack.between(parts[i], q, f.strand, view).over)
         ctx.font = `9px ${FONT}`
         ctx.textBaseline = 'middle'
-        for (const [n, x, d, align] of [[left, x0, -1, 'right'], [right, x1, 1, 'left']]) {
-            if (!(n > 0 && (d < 0 ? it.l : it.r))) continue
-            ctx.strokeStyle = DEL
-            ctx.lineWidth = 1
-            ctx.setLineDash([2, 2])
-            ctx.beginPath()
-            ctx.moveTo(x + d, y)
-            ctx.lineTo(x + d * 16, y)
-            ctx.stroke()
-            ctx.setLineDash([])
-            ctx.fillStyle = INK2
-            ctx.textAlign = align
-            ctx.fillText(String(n), x + d * 19, y)
-        }
+        ctx.fillStyle = INK2
+        parts.forEach((p, i) => {
+            const [l, r] = (f.strand === '-' ? [p.oend, p.ostart + 1] : [p.ostart + 1, p.oend]).map(String)
+            const a = view.x0(p.start) + (joins[i - 1] || 0) + 3, b = view.x1(p.end) - (joins[i] || 0) - 3
+            if (smallWidth(l) + smallWidth(r) + 8 > b - a) return
+            ctx.textAlign = 'left'
+            ctx.fillText(l, a, y + 0.5)
+            ctx.textAlign = 'right'
+            ctx.fillText(r, b, y + 0.5)
+        })
     }
     static operations(c) {
         return c.ops ??= [...(c.cigar || '').matchAll(/(\d+)([MIDNSHP=X])/g)].map(m => [Number(m[1]), m[2]])
     }
     drawBody(ctx, f, x0, x1, y, view) {
-        const color = ctx.fillStyle, parts = f.components?.length ? f.components : [f]
-        // Joins: solid when the other family is contiguous across the gap, dashed when it skips bases
+        const color = ctx.fillStyle, parts = ChainTrack.parts(f)
         for (let i = 1; i < parts.length; i++) {
-            const p = parts[i - 1], q = parts[i], contiguous = f.strand === '-' ? q.oend === p.ostart : q.ostart === p.oend
-            ctx.strokeStyle = color
-            ctx.lineWidth = 1
-            ctx.setLineDash(contiguous ? [] : [3, 3])
-            ctx.beginPath()
-            ctx.moveTo(view.x1(p.end), y + BOX / 2)
-            ctx.lineTo(view.x0(q.start), y + BOX / 2)
-            ctx.stroke()
-            ctx.setLineDash([])
+            if (this.display !== 'compact') { this.drawJoin(ctx, parts[i - 1], parts[i], f, y, view); continue }
+            ctx.fillStyle = color
+            ctx.fillRect(view.x1(parts[i - 1].end), y + BOX / 2 - 0.5, view.x0(parts[i].start) - view.x1(parts[i - 1].end), 1)
         }
         const detail = view.scale >= 1.5
         for (const c of parts) {
@@ -255,10 +349,15 @@ export class ChainTrack extends FeatureTrack {
             ctx.fillStyle = '#fff'
             for (const [t, x] of letters) if (x > view.left - 20 && x < view.right) ctx.fillText(t, x + view.scale / 2, y + BOX / 2 + 0.5)
         }
+        // Fragments that touch or overlap are one block of colour without a line between them
+        ctx.fillStyle = '#fff'
+        for (let i = 1; i < parts.length; i++) if (parts[i].start <= parts[i - 1].end) ctx.fillRect(view.x0(parts[i].start) - 0.5, y, 1, BOX)
     }
     describe(f) {
         const d = super.describe(f), [l, r] = ChainTrack.unaligned(f)
         d.fields.push(['Class', classOf(f.name) || 'none'], ['Other family', `${f.ostart} to ${f.oend} of ${f.osize}`], ['Unaligned', `${l} bp left, ${r} bp right`])
+        if (f.components?.length > 1) f.components.forEach((c, i) => d.fields.push([`Fragment ${i + 1}`, `${c.start + 1} to ${c.end}, other family ${c.ostart + 1} to ${c.oend}`]))
+        if (f.joined) d.fields.push(['Joined', `${f.joined} separate hits, by position`])
         const seq = f.components?.map(c => c.seq || '').join('')
         if (seq) d.copy.push(['Copy sequence', () => `>${f.name}\n${seq}\n`])
         return d
