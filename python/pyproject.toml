@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "te-report"
+description = "Report pages for transposable element families"
+readme = "README.md"
+requires-python = ">=3.8"
+license = {text = "CC0-1.0"}
+dynamic = ["version"]
+
+[project.scripts]
+te-report = "te_report.cli:main"
+
+[tool.setuptools]
+packages = ["te_report"]
+
+[tool.setuptools.dynamic]
+version = {attr = "te_report.__version__"}
+
+[tool.setuptools.package-data]
+te_report = ["viewer.js", "comparison.matrix"]

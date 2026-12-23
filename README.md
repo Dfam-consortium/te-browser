@@ -10,6 +10,8 @@ A browser for transposable element families. The horizontal axis is the family c
 
 or build a single file that opens without a server: `npm install && npm run build`, then open `dist/demo.html`.
 
+To make a page about your own family from the command line, see [python/README.md](python/README.md).
+
 ## Use it
 
 ```js

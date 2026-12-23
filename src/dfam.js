@@ -20,9 +20,18 @@ export function dfamTracks({codingSequences, tandemRepeats, selfAlignments, rela
         },
         {
             type: 'protein', name: 'TE Protein Homology',
-            features: proteins?.map(f => ({...zero(f, 'oChromStart'), strand: f.oStrand, exons: [{start: f.start - 1, end: f.end, cdStart: f.start - 1, cdEnd: f.end}]}))
+            features: proteins?.map(proteinFeature)
         }
     ].filter(t => t.features?.length)
+}
+
+/** An alignment that crosses frameshifts has `exon_starts` and `exon_ends`, its parts in one frame, and `shifts` where they meet. */
+function proteinFeature({exon_starts: starts, exon_ends: ends, shifts, ...f}) {
+    const parts = starts?.length ? starts.map((s, i) => [s, ends[i]]) : [[f.start, f.end]]
+    return {
+        ...f, start: f.start - 1, oChromStart: f.oChromStart - 1, strand: f.oStrand, ...(shifts?.length ? {shifts: shifts.map(p => p - 1)} : {}),
+        exons: parts.map(([a, b]) => ({start: a - 1, end: b, cdStart: a - 1, cdEnd: b}))
+    }
 }
 
 /** On the reverse strand the API gives start > end. Its exons are in the order they are translated. */

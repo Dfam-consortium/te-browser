@@ -437,6 +437,13 @@ export class ProteinTrack extends FeatureTrack {
     }
     drawBody(ctx, f, x0, x1, y, view) {
         super.drawBody(ctx, f, x0, x1, y, view.scale * 3 >= 8 && f.oSequence ? {...view, left: 0, right: -1, x0: p => view.x0(p), x1: p => view.x1(p)} : view)
+        this.drawResidues(ctx, f, y, view)
+        ctx.fillStyle = INS
+        for (const p of this.shifts(f)) ctx.fillRect((f.strand === '-' ? view.x1(p + 1) : view.x0(p)) - 1, y - 2, 2, BOX + 4)
+    }
+    /** First bases after a frameshift */
+    shifts(f) { return f.shifts || [] }
+    drawResidues(ctx, f, y, view) {
         if (view.scale * 3 < 8 || !f.oSequence) return
         ctx.font = `bold 10px ${MONO}`
         ctx.textAlign = 'center'
@@ -453,10 +460,14 @@ export class ProteinTrack extends FeatureTrack {
             ctx.fillText(aa, (a + b) / 2, y + BOX / 2 + 0.5)
         })
     }
-    legend() { return this.browser.view.scale * 3 >= 8 ? [{label: 'Differs from translated consensus', color: UNLIKE}] : [] }
+    legend() {
+        return [...(this.features.some(f => this.shifts(f).length) ? [{label: 'Frameshift', color: INS}] : []),
+            ...(this.browser.view.scale * 3 >= 8 ? [{label: 'Differs from translated consensus', color: UNLIKE}] : [])]
+    }
     describe(f, p) {
         const d = super.describe(f)
         d.fields[1] && (d.fields[1][0] = 'E-value')
+        if (f.shifts?.length) d.fields.push(['Frameshifts', f.shifts.length])
         if (f.oSequence) {
             const c = this.codons(f), i = c.findIndex(q => q.at.includes(p))
             if (i >= 0) d.fields.unshift([`Residue ${c[i].i + 1}`, c[i].aa])
@@ -477,15 +488,7 @@ export class CodingTrack extends ProteinTrack {
     color() { return CURATED }
     controls() { return super.controls().filter(c => c.label === 'Display') }
     codons(f) { return f.codons ??= f.oSequence ? placeResidues(this.browser.consensus, codingPositions(f.exons, f.strand), f.strand, f.oSequence) : [] }
-    drawBody(ctx, f, x0, x1, y, view) {
-        super.drawBody(ctx, f, x0, x1, y, view)
-        ctx.fillStyle = INS
-        for (const {at, shift} of this.codons(f)) if (shift) ctx.fillRect((f.strand === '-' ? view.x1(at[0] + 1) : view.x0(at[0])) - 1, y - 2, 2, BOX + 4)
-    }
-    legend() {
-        const shifts = this.features.some(f => this.codons(f).some(c => c.shift))
-        return [...(shifts ? [{label: 'Frameshift', color: INS}] : []), ...super.legend()]
-    }
+    shifts(f) { return this.codons(f).filter(c => c.shift).map(c => c.at[0]) }
     describe(f, p) {
         const d = super.describe(f, p), residue = d.fields.filter(([k]) => k.startsWith('Residue')), {info = {}} = f
         const length = f.exons.reduce((n, e) => n + e.end - e.start, 0)

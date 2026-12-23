@@ -2,6 +2,7 @@
 // dist/demo.html                          : the demo as one file that opens without a server
 import {build} from 'esbuild'
 import fs from 'node:fs'
+import {reportViewer} from './build-viewer.mjs'
 
 fs.rmSync('dist', {recursive: true, force: true})
 const common = {bundle: true, format: 'esm', minify: true, external: ['node:fs'], target: 'es2022', logLevel: 'warning'}
@@ -9,6 +10,8 @@ await build({...common, entryPoints: {'te-browser': 'src/index.js'}, outdir: 'di
 // One readable CC0 file without the CoMSA decoder, for copying into other projects
 await build({...common, minify: false, entryPoints: {'te-browser-core': 'src/core.js'}, outdir: 'dist', banner: {js: '// TE browser (CC0-1.0), built from src/core.js by build.mjs. Do not edit.'}})
 fs.copyFileSync('comsa/comsa.wasm', 'dist/comsa.wasm')
+// The same as a plain script, for the pages that te-report writes. This one is kept in git.
+fs.writeFileSync('python/te_report/viewer.js', await reportViewer())
 
 const html = fs.readFileSync('index.html', 'utf8')
 const [, script] = /<script type="module">([\s\S]*?)<\/script>/.exec(html)
