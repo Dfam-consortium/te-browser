@@ -11,7 +11,7 @@ from pathlib import Path
 MATRIX = Path(__file__).with_name("comparison.matrix")
 # Lowest versions that will do
 RMBLASTN, ULTRA, BATH = (3, 2, 0), (0, 5, 0), (2, 0, 0)
-RMBLAST_ARGS = ("--gapopen 20 --gapextend 5 --complexity-adjust --mask-level 101 --word-size 7 --xdrop-ungap 400 "
+RMBLAST_ARGS = ("--gapopen 20 --gapextend 5 --complexity-adjust --mask-level 101 --xdrop-ungap 400 "
                 "--xdrop-gap-final 200 --xdrop-gap 100 --min-raw-gapped-score 200 --dust no").split()
 RMBLAST_FIELDS = "6 score qstart qend sstrand sseqid sstart send slen qseq sseq"
 MAX_FAMILIES = 300
@@ -91,8 +91,8 @@ def parse_ultra(text):
 
 # ---- DNA alignments -----------------------------------------------------------------------------
 
-def rmblastn(tool, query, db, threads=1):
-    out = run([tool.path, "--db", db, "--query", query, *RMBLAST_ARGS, "--matrix", MATRIX, "--num-threads", threads, "--outfmt", RMBLAST_FIELDS])
+def rmblastn(tool, query, db, threads=1, word=7):
+    out = run([tool.path, "--db", db, "--query", query, *RMBLAST_ARGS, "--word-size", word, "--matrix", MATRIX, "--num-threads", threads, "--outfmt", RMBLAST_FIELDS])
     return parse_rmblast(out)
 
 
@@ -120,8 +120,13 @@ def self_alignments(tool, query, threads=1):
     return sorted(records.values(), key=lambda r: -r["score"])
 
 
-def related_families(tool, query, library, own_names=(), threads=1):
-    hits = [h for h in rmblastn(tool, query, library, threads) if h["name"].split("#")[0] not in own_names]
+def word_size(length):
+    """For a consensus of this length. Longer words save time, and cost long families few hits."""
+    return 7 if length < 5000 else 8 if length < 10000 else 9 if length < 25000 else 11
+
+
+def related_families(tool, query, library, own_names=(), threads=1, length=0):
+    hits = [h for h in rmblastn(tool, query, library, threads, word_size(length)) if h["name"].split("#")[0] not in own_names]
     hits.sort(key=lambda h: -h["score"])
     best = set(list(dict.fromkeys(h["name"] for h in hits))[:MAX_FAMILIES])
     return [{**{k: h[k] for k in ("start", "end", "name", "score", "strand", "ostart", "oend", "osize")},

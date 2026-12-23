@@ -73,7 +73,7 @@ def analyse(args, family, tmp):
 
     def relatives():
         tool = rmblastn()
-        return tool, search.related_families(tool, query, args.families, family.names, n)
+        return tool, search.related_families(tool, query, args.families, family.names, n, len(family.consensus))
 
     def proteins():
         find, tool = protein_tool(args)

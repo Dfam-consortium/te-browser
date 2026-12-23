@@ -90,6 +90,13 @@ class Results(unittest.TestCase):
             r, = search.related_families(mock.Mock(path="rmblastn"), "q", "lib", {"Fam"})
         self.assertEqual((r["name"], r["strand"], r["ostart"], r["oend"], r["cigar"], r["seq"], r["oseq"]), ("Other#LTR", "-", 5, 9, "2M1I1M1D", "ACTG", "ACGT"))
 
+    def test_word_size(self):
+        self.assertEqual([search.word_size(n) for n in (4999, 5000, 10000, 25000)], [7, 8, 9, 11])
+        with mock.patch.object(search, "run", return_value="") as run:
+            search.related_families(mock.Mock(path="rmblastn"), "q", "lib", length=6000)
+            search.self_alignments(mock.Mock(path="rmblastn"), "q")
+        self.assertEqual([c[0][0][c[0][0].index("--word-size") + 1] for c in run.call_args_list], [8, 7])
+
     def test_blastx(self):
         r, = search.parse_blastx("1e-9\t30\t19\tP#LINE\t5\t9\t100\tMK-VL\tMKSV-\n")
         self.assertEqual((r["start"], r["end"], r["oStrand"], r["oSequence"]), (19, 30, "-", "MK-V"))
