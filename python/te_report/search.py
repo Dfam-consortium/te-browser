@@ -148,6 +148,10 @@ def cigar(ref, other):
 # ---- Proteins -----------------------------------------------------------------------------------
 
 def blastx(tool, query, proteins, tmp, threads=1):
+    return limit_depth(blastx_hits(tool, query, proteins, tmp, threads))
+
+
+def blastx_hits(tool, query, proteins, tmp, threads, *, evalue="0.001", most=500):
     db = Path(proteins)
     if not any(Path(f"{db}{x}").exists() for x in (".pin", ".pal", ".00.pin")):
         beside = Path(tool.path).with_name("makeblastdb")
@@ -159,9 +163,9 @@ def blastx(tool, query, proteins, tmp, threads=1):
             p = subprocess.run([maker, "-dbtype", "prot", "-title", "proteins", "-out", str(db)], stdin=f, capture_output=True, text=True)
         if p.returncode:
             raise ToolFailed(f"makeblastdb could not read {source.name}: {p.stderr.strip()}")
-    out = run([tool.path, "-db", f'"{db}"', "-query", query, "-word_size", 2, "-evalue", "0.001", "-num_threads", threads,
+    out = run([tool.path, "-db", f'"{db}"', "-query", query, "-word_size", 2, "-evalue", evalue, "-max_target_seqs", most, "-num_threads", threads,
                "-outfmt", "6 evalue qstart qend sseqid sstart send slen sseq qseq"])
-    return limit_depth(parse_blastx(out))
+    return parse_blastx(out)
 
 
 def parse_blastx(text):
@@ -193,6 +197,36 @@ def bathsearch(tool, query, proteins, tmp, threads=1):
         hint = f"\nIf {models.name} was built without frameshift statistics, add them with: bathconvert --fs new.bhmm {models.name}"
         raise ToolFailed(f"{e}{hint if models == Path(proteins) else ''}") from None
     return limit_depth(parse_bath(table.read_text(), alignments.read_text()))
+
+
+def blastx_then_bath(tools, query, proteins, tmp, threads=1):
+    """
+    blastx picks the proteins, and BATH aligns only those, so that it need not build a model of every one.
+    The pick is wide: weak hits count too, and a well covered part of the consensus cannot crowd out another.
+    """
+    first, second = tools
+    hits = sorted(blastx_hits(first, query, proteins, tmp, threads, evalue="10", most=5000), key=lambda r: r["score"])
+    names = {h["name"] for h in limit_depth(hits, 30)}
+    if not names:
+        return []
+    picked = Path(tmp) / "picked.fa"
+    if pick_proteins(proteins, names, picked) < len(names):
+        raise ToolFailed(f"{Path(proteins).name} does not have all the proteins that blastx found. Is its BLAST database out of date?")
+    return bathsearch(second, query, picked, tmp, threads)
+
+
+def pick_proteins(source, names, target):
+    """Copy the proteins with these names, each once, and count them"""
+    left, keep = set(names), False
+    with open(source) as f, open(target, "w") as out:
+        for line in f:
+            if line.startswith(">"):
+                name = (line[1:].split() or [""])[0]
+                keep = name in left
+                left.discard(name)
+            if keep:
+                out.write(line)
+    return len(names) - len(left)
 
 
 def parse_bath(table, alignments):

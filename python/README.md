@@ -24,7 +24,13 @@ An alignment in Stockholm or aligned FASTA format, or a FASTA file with one cons
 
 Programs are looked for on the `PATH`, or give their places with `--rmblastn`, `--ultra`, `--blastx` and `--bathsearch`. When one is missing or too old, its track is left out and the page says why. When one fails, no page is written. `--no-search` skips them all. The settings are those of the Dfam website.
 
-**blastx or BATH?** Both translate the consensus themselves. BATH can follow a protein through frameshifts, which the page marks, where blastx gives separate pieces. But it builds a model of every protein first, which takes long for thousands of them. Without `--protein-search`, blastx is used if it is installed. To use BATH with a large library, make the models once and give that file:
+**blastx or BATH?** Both translate the consensus themselves. BATH can follow a protein through frameshifts, which the page marks, where blastx gives separate pieces. But it builds a model of every protein first, which takes long for thousands of them. Without `--protein-search`, blastx is used if it is installed.
+
+For a large library, let blastx pick the proteins and BATH align only those:
+
+    te-report consensus.fa --proteins proteins.fa --protein-search both
+
+A protein that only BATH would find is then missed. To search with BATH alone, make the models once and give that file:
 
     bathbuild --fs proteins.bhmm proteins.fa
     te-report consensus.fa --proteins proteins.bhmm

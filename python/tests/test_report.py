@@ -101,6 +101,22 @@ class Results(unittest.TestCase):
         r, = search.parse_blastx("1e-9\t30\t19\tP#LINE\t5\t9\t100\tMK-VL\tMKSV-\n")
         self.assertEqual((r["start"], r["end"], r["oStrand"], r["oSequence"]), (19, 30, "-", "MK-V"))
 
+    def test_blastx_then_bath(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "p.fa"
+            lib.write_text(">A#LINE one\nMK\nVL\n>B\nMM\n>C\nKK\n>A#LINE again\nVV\n")
+            hit = lambda name: {"start": 1, "end": 9, "name": name, "score": 1}
+            with mock.patch.object(search, "blastx_hits") as first, mock.patch.object(search, "bathsearch", return_value=["r"]) as second:
+                first.return_value = [hit("A#LINE"), hit("C"), hit("C")]
+                self.assertEqual(search.blastx_then_bath(("x", "y"), "q", lib, tmp), ["r"])
+                self.assertEqual(second.call_args[0][2].read_text(), ">A#LINE one\nMK\nVL\n>C\nKK\n")
+                first.return_value = [hit("D")]
+                with self.assertRaisesRegex(search.ToolFailed, "out of date"):
+                    search.blastx_then_bath(("x", "y"), "q", lib, tmp)
+                first.return_value = []
+                self.assertEqual(search.blastx_then_bath(("x", "y"), "q", lib, tmp), [])
+                self.assertEqual(second.call_count, 1)
+
     def test_depth(self):
         r = [{"start": 1, "end": 5, "n": i} for i in range(3)] + [{"start": 6, "end": 9, "n": 3}]
         self.assertEqual([x["n"] for x in search.limit_depth(r, 2)], [0, 1, 3])

@@ -24,8 +24,9 @@ def parser():
     g = p.add_argument_group("searches", "Tandem repeats and self alignments are always looked for, unless the program is missing.")
     g.add_argument("--families", metavar="FASTA", help="library of TE consensus sequences to compare with, by rmblastn")
     g.add_argument("--proteins", metavar="FILE", help="TE proteins to compare with: FASTA, or BATH models (.bhmm)")
-    g.add_argument("--protein-search", choices=["blastx", "bath"], help="program for --proteins [bath for a .bhmm file, else blastx if installed]. "
-                   "BATH follows proteins through frameshifts, but is slow with large FASTA files")
+    g.add_argument("--protein-search", choices=["blastx", "bath", "both"], help="program for --proteins [bath for a .bhmm file, else blastx if installed]. "
+                   "BATH follows proteins through frameshifts, but is slow with large FASTA files; "
+                   "with both, blastx picks the proteins and BATH aligns only those")
     g.add_argument("--no-search", action="store_true", help="only show the consensus and alignment")
     g = p.add_argument_group("annotations")
     g.add_argument("--bed", metavar="FILE", action="append", default=[], help="show features of the consensus from a BED file; may be repeated")
@@ -40,8 +41,10 @@ def parser():
 def protein_tool(args):
     models = Path(args.proteins).suffix == ".bhmm"
     choice = args.protein_search or ("bath" if models or (args.bathsearch and not args.blastx) else None)
-    if models and choice == "blastx":
+    if models and choice in ("blastx", "both"):
         raise InputError("blastx needs protein sequences, not BATH models")
+    if choice == "both":
+        return search.blastx_then_bath, (Tool("blastx", args.blastx, ("-version",)), Tool("bathsearch", args.bathsearch, ("-h",), search.BATH))
     if choice != "bath":
         try:
             return search.blastx, Tool("blastx", args.blastx, ("-version",))
@@ -93,7 +96,7 @@ def analyse(args, family, tmp):
         result = {"title": title, "key": key, "track": track, "unit": unit, "against": against, "tool": None, "records": [], "note": None}
         try:
             tool, result["records"] = find()
-            result["tool"] = str(tool)
+            result["tool"] = " and ".join(map(str, tool)) if isinstance(tool, tuple) else str(tool)
         except ToolMissing as e:
             result["note"] = f"Not done: {e}"
         return result
