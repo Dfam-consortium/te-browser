@@ -41,7 +41,7 @@ Track objects written for `dfam_igv.js` (`annotation`, `chain`, `selfpair` with 
 
 To use it from another project:
 
-    npm install github:Dfam-consortium/te-browser#v0.1.4
+    npm install github:Dfam-consortium/te-browser#v0.1.5
 
 (npm 12 and later fetch packages from git only if you allow it: add `--allow-git=root`, or `allow-git=root` in the project's `.npmrc`)
 

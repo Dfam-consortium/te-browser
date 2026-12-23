@@ -1,6 +1,6 @@
 {
   "name": "te-browser",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Browser for transposable element families: a consensus, its seed alignment and annotation tracks",
   "type": "module",
   "main": "src/index.js",
