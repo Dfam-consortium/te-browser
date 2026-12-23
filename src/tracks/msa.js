@@ -79,7 +79,7 @@ export class MsaTrack extends Track {
         if (this.mode === 'overview') return [{label: 'Identical to consensus', color: rgb(ramp(0))}, {label: `${FULL_RAMP * 100}% different`, color: rgb(ramp(1))}, {label: 'White: no sequence'}]
         if (this.mode === 'fragments') return [{label: '1 copy', color: rgb(ramp(0.25))}, {label: 'Most copies', color: rgb(ramp(1))}]
         const change = [{label: 'Transition', color: TS}, {label: 'Transversion', color: TV}, {label: 'CpG change', color: CPG_COLOR}]
-        if (this.mode === 'groups') return change
+        if (this.mode === 'groups') return this.ungrouped() ? [] : change
         return [...(this.colorBy === 'base' ? Object.entries(BASES).map(([label, color]) => ({label, color})) : change),
             {label: 'Insertion', color: INS}, {label: 'Deletion', color: DEL, shape: 'line'}]
     }
@@ -97,7 +97,7 @@ export class MsaTrack extends Track {
             return clusterRows(this.msa).map(g => ({rows: g.rows, label: g.variants.length ? g.variants.join(' ') : 'No linked variants found'}))
         }
         if (by === 'divergence') {
-            const order = [...rows].sort((a, b) => a.divergence - b.divergence), n = Math.min(4, order.length)
+            const order = [...rows].sort((a, b) => a.divergence - b.divergence), n = order[0].divergence === order.at(-1).divergence ? 1 : Math.min(4, order.length)
             return Array.from({length: n}, (_, i) => {
                 const part = order.slice(Math.floor(i * order.length / n), Math.floor((i + 1) * order.length / n))
                 return {rows: part.map(r => r.index), label: `Divergence ${pct(part[0].divergence)} to ${pct(part.at(-1).divergence)}`}
@@ -111,6 +111,19 @@ export class MsaTrack extends Track {
             }))
         }
         return [{rows: rows.map(r => r.index), label: ''}]
+    }
+
+    /** Why there is nothing to compare, when every sequence falls in one group: its profile would only repeat the depth track. */
+    ungrouped() {
+        const groups = this.groups(), n = this.msa.rows.length
+        if (groups.length > 1) return ''
+        if (n === 1) return 'There is only one sequence, so there are no groups to compare.'
+        const all = `all ${n.toLocaleString('en-US')} sequences`
+        const why = {
+            divergence: `One group: ${all} have the same divergence.`,
+            start: `One group: ${all} start in the same part of the consensus.`
+        }[this.groupBy] || `No linked variants found: ${all} are in one group.`
+        return `${why} Options has other ways to group them.`
     }
 
     /** Lines of row indices, in display order, with the extent of each group. */
@@ -158,7 +171,7 @@ export class MsaTrack extends Track {
     get rowH() { return this.mode === 'residues' ? 15 : this.rowHeight }
 
     contentHeight() {
-        if (this.mode === 'groups') return this.groups().length * GROUP_H + 4
+        if (this.mode === 'groups') return this.ungrouped() ? 28 : this.groups().length * GROUP_H + 4
         if (this.mode === 'fragments') return Math.max(200, this.plotHeight)
         if (this.mode === 'overview') return Math.min(this.plotHeight, this.layout().lines.length * 5)
         return this.layout().lines.length * this.rowH
@@ -366,6 +379,15 @@ export class MsaTrack extends Track {
 
     /** One profile per group: grey height = share of the group present, colour = share that differs. */
     drawGroups(ctx, view, {top, height}) {
+        const note = this.ungrouped()
+        if (note) {
+            ctx.font = `11px ${FONT}`
+            ctx.textAlign = 'left'
+            ctx.textBaseline = 'middle'
+            ctx.fillStyle = INK2
+            ctx.fillText(fit(ctx, note, view.width), view.left, 12 - top)
+            return
+        }
         const [a, b] = view.range(), H = GROUP_H - 22
         this.groups().forEach((g, k) => {
             const y = k * GROUP_H - top + 18
@@ -476,6 +498,7 @@ export class MsaTrack extends Track {
             }
         }
         if (this.mode === 'groups') {
+            if (this.ungrouped()) return
             const g = this.groups()[Math.floor(y / GROUP_H)]
             if (!g) return
             const f = this.#profile(g), fields = [['Sequences', g.rows.length], ['Divergence', pct(f.divergence)]]

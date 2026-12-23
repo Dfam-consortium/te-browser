@@ -7,6 +7,7 @@ import '../src/formats/comsa.js'
 import {readFooter} from '../comsa/comsa.js'
 import {Msa, ABSENT, DELETION, MATCH, TRANSITION, TRANSVERSION, CPG} from '../src/msa.js'
 import {clusterRows} from '../src/cluster.js'
+import {MsaTrack} from '../src/tracks/msa.js'
 import {SvgContext} from '../src/svg-context.js'
 
 const file = n => fs.readFileSync(new URL(n, import.meta.url))
@@ -98,4 +99,20 @@ test('SVG context escapes text, nests clips and restores state', () => {
     const s = c.toString()
     assert.match(s, /clip-path="url\(#c0\)" d="M1 1h2v2h-2z"/); assert.match(s, /&lt;a&amp;b&gt;/)
     assert.equal(c.clipId, ''); assert.equal(c.tx, 0)
+})
+
+test('Groups view: one group is a sentence, not a copy of the depth track', () => {
+    const track = (groupBy, m) => new MsaTrack({mode: 'groups', groupBy}, {msa: m})
+    const same = msa('ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC')
+    for (const [by, text] of [['none', /No linked variants found: all 2 seq/], ['variants', /No linked variants/], ['divergence', /same divergence/], ['start', /same part/]]) {
+        const t = track(by, same)
+        assert.match(t.ungrouped(), text)
+        assert.deepEqual(t.legend(), [])
+        assert.ok(t.contentHeight() < 40)
+    }
+    assert.match(track('start', msa('ACGT', 'ACGT')).ungrouped(), /only one sequence/)
+    const starts = track('start', msa('ACGTACGTAC', 'ACGTACGTAC', '......GTAC'))
+    assert.equal(starts.ungrouped(), '')
+    assert.equal(starts.contentHeight(), 2 * 58 + 4)
+    assert.equal(starts.legend().length, 3)
 })

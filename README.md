@@ -54,7 +54,7 @@ Methods: `setRange(from, to)`, `range`, `zoom(factor)`, `addTrack(config)`, `rem
 | View | Shows |
 |---|---|
 | Overview | Every sequence at once, shaded by difference from the consensus |
-| Groups | One profile per group of sequences: linked variants, divergence, or 5′ start |
+| Groups | One profile per group of sequences: linked variants, divergence, or 5′ start. When every sequence falls in one group, a sentence says so |
 | Differences | One row per sequence with only the changes marked |
 | Residues | Bases |
 | Fragments | Each copy placed by its start and end on the consensus |
