@@ -56,7 +56,6 @@ Methods: `setRange(from, to)`, `range`, `zoom(factor)`, `addTrack(config)`, `rem
 | Overview | Every sequence at once, shaded by difference from the consensus. `Group` splits them by linked variants, divergence or 5′ start, and can add the depth and change of each group, or show only those |
 | Differences | One row per sequence with only the changes marked |
 | Residues | Bases |
-| Fragments | Each copy placed by its start and end on the consensus |
 
 Divergence is mismatches over aligned bases, leaving out C to T and G to A at consensus CpG sites. "Linked variants" is a display ordering, not a subfamily call.
 

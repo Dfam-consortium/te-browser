@@ -152,3 +152,7 @@ test('The old "groups" mode is the overview without sequences', () => {
     const t = track({mode: 'groups', groupBy: 'start'}, 'ACGTACGTAC', 'ACGTACGTAC', '......GTAC')
     assert.deepEqual([t.mode, t.groupDepth, t.showsSequences], ['overview', true, false])
 })
+test('A view that no longer exists opens the overview', () => {
+    const t = track({mode: 'fragments'}, 'ACGTACGTAC', 'ACGTACGTAC', '......GTAC')
+    assert.deepEqual([t.mode, t.grouped, t.showsSequences], ['overview', false, true])
+})

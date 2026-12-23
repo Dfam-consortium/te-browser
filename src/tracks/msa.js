@@ -1,7 +1,7 @@
 import {Track} from './track.js'
 import {ABSENT, DELETION, MATCH, TRANSITION, TRANSVERSION, CPG, AMBIGUOUS} from '../msa.js'
 import {clusterRows} from '../cluster.js'
-import {FONT, MONO, INK, INK2, FAINT, GRID, BAR, DEL, TS, TV, INS, CPG_COLOR, OTHER, BASES, ramp, rgb, fit, pct} from '../theme.js'
+import {FONT, MONO, INK, INK2, FAINT, BAR, DEL, TS, TV, INS, CPG_COLOR, OTHER, BASES, ramp, rgb, fit, pct} from '../theme.js'
 
 const CLASS_COLORS = {[TRANSITION]: TS, [TRANSVERSION]: TV, [CPG]: CPG_COLOR, [AMBIGUOUS]: OTHER}
 const CHANGE = {[TRANSITION]: 'transition', [TRANSVERSION]: 'transversion', [CPG]: 'CpG change', [AMBIGUOUS]: 'ambiguous'}
@@ -11,7 +11,7 @@ const FULL_RAMP = 0.5 // difference shown with the darkest overview colour
 
 export class MsaTrack extends Track {
 
-    static modes = [['overview', 'Overview'], ['differences', 'Differences'], ['residues', 'Residues'], ['fragments', 'Fragments']]
+    static modes = [['overview', 'Overview'], ['differences', 'Differences'], ['residues', 'Residues']]
 
     constructor(config, browser) {
         super({name: 'Seed alignment', ...config}, browser)
@@ -23,7 +23,7 @@ export class MsaTrack extends Track {
         this.groupBy = config.groupBy || (config.mode === 'groups' ? 'variants' : 'none')
         this.groupDepth = config.groupDepth ?? config.mode === 'groups'
         this.sequences = config.mode !== 'groups'
-        if (config.mode === 'groups') this.mode = 'overview'
+        if (!MsaTrack.modes.some(([m]) => m === this.mode)) this.mode = 'overview'
         this.sortBy = config.sortBy || 'start'
         this.colorBy = config.colorBy || 'change'
         this.rowHeight = config.rowHeight || (big ? 5 : 11)
@@ -37,7 +37,7 @@ export class MsaTrack extends Track {
         this.groupCache = {}
     }
 
-    get scaled() { return this.mode === 'overview' ? this.showsSequences : this.mode === 'fragments' }
+    get scaled() { return this.mode === 'overview' && this.showsSequences }
     /** Without its sequences a group is only its depth and change, so one of the two is always shown. */
     get showsSequences() { return this.sequences || !this.groupDepth || !this.grouped }
     /** True if the overview has groups to tell apart. A single one would only repeat the depth track. */
@@ -52,7 +52,6 @@ export class MsaTrack extends Track {
     controls() {
         const change = (key, f) => v => { this[key] = v; this.version++; f?.(v) }
         const list = [{type: 'segment', label: 'View', primary: true, value: this.mode, options: MsaTrack.modes, set: v => this.setMode(v)}]
-        if (this.mode === 'fragments') return list
         const overview = this.mode === 'overview'
         if (overview) {
             const options = [['none', 'None'], ['variants', 'Linked variants'], ['divergence', 'Divergence'], ['start', '5′ start']]
@@ -90,7 +89,6 @@ export class MsaTrack extends Track {
     legend() {
         const change = [{label: 'Transition', color: TS}, {label: 'Transversion', color: TV}, {label: 'CpG change', color: CPG_COLOR}]
         if (this.mode === 'overview') return [...(this.grouped && this.groupDepth ? change : []), ...(this.showsSequences ? [{label: 'Identical to consensus', color: rgb(ramp(0))}, {label: `${FULL_RAMP * 100}% different`, color: rgb(ramp(1))}, {label: 'White: no sequence'}] : [])]
-        if (this.mode === 'fragments') return [{label: '1 copy', color: rgb(ramp(0.25))}, {label: 'Most copies', color: rgb(ramp(1))}]
         return [...(this.colorBy === 'base' ? Object.entries(BASES).map(([label, color]) => ({label, color})) : change),
             {label: 'Insertion', color: INS}, {label: 'Deletion', color: DEL, shape: 'line'}]
     }
@@ -200,7 +198,6 @@ export class MsaTrack extends Track {
     get rowH() { return this.mode === 'residues' ? 15 : this.rowHeight }
 
     contentHeight() {
-        if (this.mode === 'fragments') return Math.max(200, this.plotHeight)
         if (this.mode === 'overview') {
             const {lines, spans} = this.layout()
             return this.groupHeight + (this.showsSequences ? Math.min(this.plotHeight, Math.max(lines.length * 5, spans.length * 10)) : 0)
@@ -211,7 +208,7 @@ export class MsaTrack extends Track {
     // ---- Drawing --------------------------------------------------------------------------------
 
     draw(ctx, view, port) {
-        this[{overview: 'drawOverview', fragments: 'drawFragments'}[this.mode] || 'drawRows'](ctx, view, port)
+        this[this.mode === 'overview' ? 'drawOverview' : 'drawRows'](ctx, view, port)
     }
 
     /** Bands beside the rows of each group; names when rows are tall enough. */
@@ -470,53 +467,6 @@ export class MsaTrack extends Track {
         ctx.restore()
     }
 
-    #fragmentBins(view, height) {
-        const size = 4, L = this.msa.length, H = height - 30, bins = new Map()
-        const yOf = end => 10 + H * (1 - end / L)
-        for (const r of this.msa.rows) {
-            if (r.end <= r.start) continue
-            const x = Math.floor((view.x0(r.start) - view.left) / size), y = Math.floor(yOf(r.end) / size), key = `${x},${y}`
-            if (!bins.has(key)) bins.set(key, {x: view.left + x * size, y: y * size, rows: []})
-            bins.get(key).rows.push(r)
-        }
-        return {bins, size, yOf, H, L}
-    }
-
-    /** Each copy placed by where it starts (across) and ends (up). */
-    drawFragments(ctx, view, {height}) {
-        const {bins, size, yOf, L} = this.#fragmentBins(view, height)
-        ctx.font = `10px ${FONT}`
-        ctx.textBaseline = 'middle'
-        const step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find(s => L / s <= 6) || 20000
-        for (let t = 0; t <= L; t += step) {
-            const y = yOf(t)
-            ctx.fillStyle = GRID
-            ctx.fillRect(view.left, y - 0.5, view.width, 1)
-            ctx.fillStyle = INK2
-            ctx.textAlign = 'right'
-            ctx.fillText(t.toLocaleString('en-US'), view.left - 8, y)
-        }
-        ctx.textAlign = 'left'
-        ctx.fillText('Copy ends at', 10, height / 2 - 6)
-        ctx.fillText('(up = 3′)', 10, height / 2 + 6)
-        ctx.textAlign = 'right'
-        ctx.fillText('Copy starts at →', view.right, height - 7)
-        ctx.save()
-        view.clip(ctx, height)
-        ctx.strokeStyle = FAINT
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.moveTo(view.x0(0), yOf(0))
-        ctx.lineTo(view.x1(L), yOf(L))
-        ctx.stroke()
-        const max = Math.max(1, ...[...bins.values()].map(b => b.rows.length))
-        for (const b of bins.values()) {
-            ctx.fillStyle = rgb(ramp(0.25 + 0.75 * Math.log(b.rows.length) / Math.log(Math.max(2, max))))
-            ctx.fillRect(b.x, b.y, size, size)
-        }
-        ctx.restore()
-    }
-
     // ---- Interaction ----------------------------------------------------------------------------
 
     /** Overview rows can be thinner than a pixel, so details there are shown only on a click. */
@@ -528,18 +478,6 @@ export class MsaTrack extends Track {
     #blockAt(y, height) { return this.blocks(this.showsSequences ? height : this.groupHeight).find(b => y >= b.y && y < b.end) }
     hit(x, y, view, height) {
         const {msa} = this, p = view.axis.position(view.col(x))
-        if (this.mode === 'fragments') {
-            const {bins} = this.#fragmentBins(view, height)
-            let best, bd = 100
-            for (const b of bins.values()) { const d = (b.x + 2 - x) ** 2 + (b.y + 2 - y) ** 2; if (d < bd) { bd = d; best = b } }
-            if (!best) return
-            const r = best.rows[0]
-            return best.rows.length === 1 ? this.#rowInfo(r, -1) : {
-                title: `${best.rows.length} copies`,
-                fields: [['Near', `${r.start + 1} to ${r.end}`], ...best.rows.slice(0, 6).map(q => ['', q.name]), ...(best.rows.length > 6 ? [['', `and ${best.rows.length - 6} more`]] : [])],
-                copy: [['Copy names', () => best.rows.map(q => q.name).join('\n')]]
-            }
-        }
         const block = this.mode === 'overview' && this.#blockAt(y, height)
         if (this.mode === 'overview' && (!block || (!this.grouped && y < block.mapY))) return
         if (block && y < block.mapY) {
@@ -577,7 +515,7 @@ export class MsaTrack extends Track {
 
     menu(x, y, view) {
         const p = view.axis.position(view.col(x))
-        if (x < view.left || p < 0 || this.mode === 'fragments' || !this.showsSequences) return []
+        if (x < view.left || p < 0 || !this.showsSequences) return []
         return [[`Sort by base at ${p + 1}`, () => { this.sortBy = `base:${p}`; this.version++ }]]
     }
 }
