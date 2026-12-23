@@ -46,14 +46,18 @@ export class FeatureTrack extends Track {
     /** Pixels needed left and right of the box, given its extent and the width of the whole consensus */
     margins() { return [0, 0] }
 
+    order() {
+        return {
+            position: (a, b) => a.start - b.start || b.end - a.end, score: (a, b) => (b.score || 0) - (a.score || 0),
+            length: (a, b) => (b.end - b.start) - (a.end - a.start), name: (a, b) => (a.name || '').localeCompare(b.name || '')
+        }[this.sortBy]
+    }
+
     /** Packing and drawing share these extents, so they cannot disagree. Pixels are relative to column 0. */
     layout(view) {
         const key = [this.version, view.scale.toFixed(6), view.axis.columns].join()
         if (this.cached?.key === key) return this.cached
-        const order = {
-            position: (a, b) => a.start - b.start || b.end - a.end, score: (a, b) => (b.score || 0) - (a.score || 0),
-            length: (a, b) => (b.end - b.start) - (a.end - a.start), name: (a, b) => (a.name || '').localeCompare(b.name || '')
-        }[this.sortBy]
+        const order = this.order()
         const rows = [], items = [], total = view.axis.columns * view.scale
         for (const f of [...this.visible()].sort(order)) {
             const x0 = view.axis.x0(f.start) * view.scale, x1 = Math.max(x0 + 2, view.axis.x1(f.end) * view.scale)
@@ -78,9 +82,10 @@ export class FeatureTrack extends Track {
         const origin = view.px(0), expanded = this.display === 'expanded'
         ctx.save()
         view.clip(ctx, height)
+        this.drawBackground(ctx, view, top)
         for (const it of this.layout(view).items) {
             const y = it.row * this.rowH - top + 2
-            if (y > height || y + this.rowH < 0 || origin + it.b < view.left || origin + it.a > view.right) continue
+            if (y > height || y + this.rowH < 0 || origin + Math.max(it.b, it.stick ?? it.b) < view.left || origin + it.a > view.right) continue
             const boxY = y + this.boxTop, x0 = origin + it.x0, x1 = origin + it.x1
             ctx.fillStyle = this.color(it.f)
             this.drawBody(ctx, it.f, x0, x1, boxY, view)
@@ -92,7 +97,7 @@ export class FeatureTrack extends Track {
                 ctx.textBaseline = 'middle'
                 ctx.fillStyle = INK
                 // Keep the label in view while its feature is
-                const x = Math.max(origin + it.lx, Math.min(view.left + 2, x1 - it.width))
+                const x = Math.max(origin + it.lx, Math.min(view.left + 2, origin + (it.stick ?? it.x1) - it.width))
                 ctx.fillText(it.text, x, y + 6)
             }
         }
@@ -107,6 +112,7 @@ export class FeatureTrack extends Track {
         this.chevrons(ctx, f.strand, x0, x1, y, view)
     }
     drawMargins() {}
+    drawBackground() {}
 
     chevrons(ctx, strand, x0, x1, y, view) {
         if ((strand !== '+' && strand !== '-') || x1 - x0 < 12) return
@@ -127,7 +133,8 @@ export class FeatureTrack extends Track {
 
     hit(x, y, view) {
         const u = x - view.px(0), row = Math.floor((y - 2) / this.rowH)
-        const it = this.layout(view).items.filter(i => i.row === row).find(i => u >= i.a && u <= i.b - 4)
+        const inRow = this.layout(view).items.filter(i => i.row === row)
+        const it = inRow.find(i => u >= i.x0 - i.l && u <= i.x1 + i.r) || inRow.find(i => u >= i.a && u <= i.b - 4)
         return it && x >= view.left ? this.describe(it.f, view.axis.position(view.col(x))) : undefined
     }
     describe(f) {
@@ -169,14 +176,15 @@ export class ChainTrack extends FeatureTrack {
         return [
             {type: 'select', label: 'Show', value: this.filter, options: [['top', 'Top hits'], ['all', 'All hits']], set: set('filter')},
             {type: 'select', label: 'Sort', value: this.sortBy, options: [['score', 'Score'], ['length', 'Length'], ['position', 'Position'], ['name', 'Name']], set: set('sortBy')},
-            {type: 'toggle', label: 'Join fragments', title: 'Join hits to the same family that are in the same order in both sequences', value: this.join, set: set('join')},
+            {type: 'toggle', label: 'Join fragments', title: 'Join pieces of the same family that are only a simple insertion or deletion apart', value: this.join, set: set('join')},
             ...super.controls()
         ]
     }
     get boxTop() { return this.display === 'compact' ? 0 : 24 }
     summary() {
-        const n = this.visible().length, all = this.chains().length
-        return this.filter === 'top' ? `${n} top hits of ${all}` : `${n} hits`
+        const n = this.visible().length, families = new Set(this.visible().map(f => f.name)).size, all = this.chains().length
+        const text = `${n} hit${n === 1 ? '' : 's'} to ${families} famil${families === 1 ? 'y' : 'ies'}`
+        return n < all ? `${text}, of ${all} hits in all` : text
     }
     chains() {
         if (!this.join) return this.features
@@ -184,7 +192,7 @@ export class ChainTrack extends FeatureTrack {
         return this.joined.list
     }
     static parts(f) { return f.components?.length ? f.components : [{start: f.start, end: f.end, ostart: f.ostart - 1, oend: f.oend}] }
-    /** Top hits: drop a hit when a better one covers most of it. */
+    /** Top hits: the families with a hit that no better one mostly covers, and all the pieces of those families. */
     visible() {
         const all = this.chains()
         if (this.filter === 'all') return all
@@ -194,8 +202,9 @@ export class ChainTrack extends FeatureTrack {
         for (const f of [...all].sort((a, b) => (b.score || 0) - (a.score || 0))) {
             if (!list.some(g => shared(f, g) >= this.overlap * size(f))) list.push(f)
         }
-        this.top = {of: all, list}
-        return list
+        const names = new Set(list.map(f => f.name))
+        this.top = {of: all, list: all.filter(f => names.has(f.name))}
+        return this.top.list
     }
     /** Unaligned bases of the other family beyond the left and right ends, as drawn. */
     static unaligned(f) {
@@ -215,6 +224,51 @@ export class ChainTrack extends FeatureTrack {
         const [l, r] = ChainTrack.unaligned(f), [ml, mr] = this.margins(f, x0, x1, total, scale)
         const cut = (n, m) => n > 0 && !m && n * scale >= VISIBLE
         return `${cut(l, ml) ? `← ${bp(l)}\u00a0 ` : ''}${f.name || ''}${cut(r, mr) ? `\u00a0 ${bp(r)} →` : ''}`
+    }
+    /**
+     * The pieces of one family share a block of rows, which other families do not enter. Only the first
+     * piece has the family's name.
+     */
+    layout(view) {
+        const key = [this.version, view.scale.toFixed(6), view.axis.columns].join()
+        if (this.cached?.key === key) return this.cached
+        const {scale, axis} = view, total = axis.columns * scale, compact = this.display === 'compact', families = new Map()
+        for (const f of [...this.visible()].sort(this.order())) families.has(f.name) ? families.get(f.name).push(f) : families.set(f.name, [f])
+        const items = [], blocks = [], free = (row, a, b) => row.every(([s, e]) => b <= s || a >= e)
+        for (const pieces of families.values()) {
+            // Rows of the block: the boxes with their arms, and the text above them, are packed separately
+            const rows = [], own = []
+            pieces.sort((p, q) => p.start - q.start || q.end - p.end).forEach((f, i) => {
+                const x0 = axis.x0(f.start) * scale, x1 = Math.max(x0 + 2, axis.x1(f.end) * scale)
+                const [l, r] = compact ? [0, 0] : this.margins(f, x0, x1, total, scale)
+                const text = compact ? '' : this.label(i ? {...f, name: ''} : f, x0, x1, total, scale).trim()
+                measure.font = `10px ${FONT}`
+                const width = text ? measure.measureText(text).width : 0, lx = Math.max(0, Math.min(x0, total - width))
+                const box = [x0 - l, x1 + r + 6], words = [lx, lx + width + (width ? 6 : 0)]
+                let row = rows.findIndex(u => free(u.boxes, ...box) && (!width || free(u.words, ...words)))
+                if (row < 0) row = rows.push({boxes: [], words: []}) - 1
+                rows[row].boxes.push(box)
+                if (width) rows[row].words.push(words)
+                own.push({f, row, x0, x1, a: width ? Math.min(box[0], lx) : box[0], b: Math.max(box[1], words[1]), lx, width, text, l, r})
+            })
+            const a = Math.min(...own.map(i => i.a)), b = Math.max(...own.map(i => i.b)) + (own.length > 1 ? 4 : 0), n = rows.length
+            let at = 0
+            while (blocks.some(o => at < o.row + o.rows && o.row < at + n && a < o.b && b > o.a)) at++
+            for (const i of own) i.row += at
+            own[0].stick = Math.max(...own.map(i => i.x1))      // the name stays in view while any piece is
+            blocks.push({row: at, rows: n, a, b, pieces: own.length})
+            items.push(...own)
+        }
+        return this.cached = {key, items, blocks, rows: Math.max(0, ...blocks.map(o => o.row + o.rows))}
+    }
+    /** A band behind the pieces of one family */
+    drawBackground(ctx, view, top) {
+        ctx.fillStyle = '#f0f3f6'
+        for (const o of this.layout(view).blocks) {
+            if (o.pieces < 2) continue
+            const x0 = Math.max(view.left, view.px(0) + o.a - 3), x1 = Math.min(view.right, view.px(0) + o.b - 5)
+            if (x1 > x0) ctx.fillRect(x0, o.row * this.rowH - top + 1, x1 - x0, o.rows * this.rowH - 2)
+        }
     }
     #dashes(ctx, x0, x1, y) {
         ctx.setLineDash([3, 2])
@@ -357,7 +411,7 @@ export class ChainTrack extends FeatureTrack {
         const d = super.describe(f), [l, r] = ChainTrack.unaligned(f)
         d.fields.push(['Class', classOf(f.name) || 'none'], ['Other family', `${f.ostart} to ${f.oend} of ${f.osize}`], ['Unaligned', `${l} bp left, ${r} bp right`])
         if (f.components?.length > 1) f.components.forEach((c, i) => d.fields.push([`Fragment ${i + 1}`, `${c.start + 1} to ${c.end}, other family ${c.ostart + 1} to ${c.oend}`]))
-        if (f.joined) d.fields.push(['Joined', `${f.joined} separate hits, by position`])
+        if (f.joined) d.fields.push(['Joined', `${f.joined} hits, a simple insertion or deletion apart`])
         const seq = f.components?.map(c => c.seq || '').join('')
         if (seq) d.copy.push(['Copy sequence', () => `>${f.name}\n${seq}\n`])
         return d

@@ -67,9 +67,11 @@ The `selfpair` track takes pairwise alignments of the consensus to itself: `{pst
 
 ## Alignments to other families
 
-The `chain` track draws fragments joined into chains, after the RepeatMasker track of the UCSC Genome Browser. The numbers above a fragment's edges are its start and end in the other family. Raised dashed lines are bases of the other family that are not aligned: beyond the ends, and between fragments. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale, and an outer one ends in an arrow. A peak between two fragments means that the other family skips no bases there, so the gap is extra sequence in the consensus.
+The `chain` track shows which parts of the consensus align to related families. All the pieces of one family are in the same block of rows, with a band behind them if there are several. "Top hits" picks the families with a hit that no better one mostly covers, and shows all the pieces of those families.
 
-Features with several `components` are drawn as supplied. Separate hits to the same family are joined when they are in the same order in both sequences (`src/chain.js`); this uses positions only, so it is not RepeatMasker's joining. Turn it off with "Join fragments" in the options, or with `join: false`.
+The drawing follows the RepeatMasker track of the UCSC Genome Browser. The numbers above a box are the positions of its edges in the other family. Raised dashed lines are bases of the other family that are not aligned. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale, and an outer one ends in an arrow.
+
+Pieces are joined only if they are a simple insertion or deletion apart, or about the same distance apart in both sequences (`src/chain.js`). A peak between them means that the consensus has extra sequence there. Pieces that overlap by more than 10 bp, or are in another order, are left separate. "Join fragments" in the options, or `join: false`, turns joining off. Features with several `components` are drawn as supplied.
 
 ## Arranging tracks
 

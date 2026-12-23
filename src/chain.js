@@ -1,7 +1,8 @@
-// Joins alignments to the same family into chains, as RepeatMasker joins the fragments of one copy.
-// This uses positions only: hits are joined when they are in the same order in both sequences.
+// Joins alignments to the same family when only a simple insertion or deletion separates them.
+// Anything less obvious (overlaps, other orders, unrelated stretches on both sides) is left apart.
 
-const MAX_OVERLAP = 50
+const FUZZ = 10         // alignments often run a few bases past the true end, so they may overlap by this much
+const SMALL = 30        // bases that do not count as a gap
 
 /** Bases of the consensus, and of the other family, between two neighbouring fragments. Negative: they overlap. */
 export function gapBetween(p, q, strand) {
@@ -11,8 +12,9 @@ export function gapBetween(p, q, strand) {
 function joinable(p, q, strand) {
     if (q.start <= p.start || q.end <= p.end) return false
     const {gap, unaligned} = gapBetween(p, q, strand)
-    const allowed = Math.min(MAX_OVERLAP, 0.3 * Math.min(p.end - p.start, q.end - q.start, p.oend - p.ostart, q.oend - q.ostart))
-    return -gap <= allowed && -unaligned <= allowed
+    if (gap < -FUZZ || unaligned < -FUZZ) return false
+    // Extra bases on one side only, or a stretch too different to align with about the same length in both
+    return Math.min(gap, unaligned) <= SMALL || Math.abs(gap - unaligned) <= SMALL
 }
 
 /**
