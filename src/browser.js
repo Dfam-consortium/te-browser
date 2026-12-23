@@ -470,7 +470,7 @@ export class TEBrowser {
             t.grip.onpointermove = m => {
                 if (!m.buttons) { t.grip.onpointermove = null; return }
                 const to = Math.max(MIN_HEIGHT, h + m.clientY - y)
-                if (t.scaled) t.plotHeight = to
+                if (t.scaled) t.resize(to)
                 // Dragged to the full height, the track goes back to fitting its content
                 else t.maxHeight = to >= t.contentHeight(this.view) ? Infinity : to
                 this.render()

@@ -31,6 +31,8 @@ export class Track {
         if (this.scaled) return full
         return Math.min(full, MAX_HEIGHT, this.maxHeight ?? (full > this.fitLimit ? this.plotHeight : full))
     }
+    /** Set the height of a scaled plot. */
+    resize(height) { this.plotHeight = height }
     contentHeight() { return 40 }
     draw() {}
     hit() {}

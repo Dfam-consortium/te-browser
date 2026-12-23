@@ -32,7 +32,7 @@ Track objects written for `dfam_igv.js` (`annotation`, `chain`, `selfpair` with 
 |---|---|
 | `alignment` | Stockholm, aligned FASTA or CoMSA, optionally gzipped. `family` picks one by ID or accession; `format` overrides detection |
 | `consensus` | A sequence, when there is no alignment |
-| `msa` | Initial alignment settings: `mode`, `groupBy`, `sortBy`, `colorBy`, `rowHeight`, `smooth`, `pack`, `inView`, `height` |
+| `msa` | Initial alignment settings: `mode`, `groupBy`, `groupDepth`, `sortBy`, `colorBy`, `rowHeight`, `smooth`, `pack`, `inView`, `height` |
 | `insertions` | Show insertion columns present in at least this share of sequences (0 to 1) |
 | `crosshair` | `true` to start with the crosshair on; the Crosshair button switches it |
 | `openFiles` | `false` hides "Open…" and turns off drag and drop |
@@ -53,8 +53,7 @@ Methods: `setRange(from, to)`, `range`, `zoom(factor)`, `addTrack(config)`, `rem
 
 | View | Shows |
 |---|---|
-| Overview | Every sequence at once, shaded by difference from the consensus |
-| Groups | One profile per group of sequences: linked variants, divergence, or 5′ start. When every sequence falls in one group, a sentence says so. The other views have rows to sort instead, by linked variants among others |
+| Overview | Every sequence at once, shaded by difference from the consensus. `Group` splits them by linked variants, divergence or 5′ start, and can add the depth and change of each group, or show only those |
 | Differences | One row per sequence with only the changes marked |
 | Residues | Bases |
 | Fragments | Each copy placed by its start and end on the consensus |

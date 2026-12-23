@@ -5,13 +5,13 @@ import {FONT, MONO, INK, INK2, FAINT, GRID, BAR, DEL, TS, TV, INS, CPG_COLOR, OT
 
 const CLASS_COLORS = {[TRANSITION]: TS, [TRANSVERSION]: TV, [CPG]: CPG_COLOR, [AMBIGUOUS]: OTHER}
 const CHANGE = {[TRANSITION]: 'transition', [TRANSVERSION]: 'transversion', [CPG]: 'CpG change', [AMBIGUOUS]: 'ambiguous'}
-const GROUP_H = 58
+const GROUP_HEAD = 18, GROUP_DEPTH = 40, GROUP_GAP = 4       // of a group in the overview
 const LETTER = 7      // smallest column width for letters
 const FULL_RAMP = 0.5 // difference shown with the darkest overview colour
 
 export class MsaTrack extends Track {
 
-    static modes = [['overview', 'Overview'], ['groups', 'Groups'], ['differences', 'Differences'], ['residues', 'Residues'], ['fragments', 'Fragments']]
+    static modes = [['overview', 'Overview'], ['differences', 'Differences'], ['residues', 'Residues'], ['fragments', 'Fragments']]
 
     constructor(config, browser) {
         super({name: 'Seed alignment', ...config}, browser)
@@ -19,8 +19,12 @@ export class MsaTrack extends Track {
         this.msa = browser.msa
         const big = this.msa.rows.length > 100
         this.mode = config.mode || (big ? 'overview' : 'differences')
-        this.groupBy = config.groupBy || 'variants'     // the Groups view only; elsewhere the sort decides
-        this.sortBy = config.sortBy || (big ? 'variants' : 'start')
+        // Grouping belongs to the overview; the other views only sort. `groups` was once a view of its own.
+        this.groupBy = config.groupBy || (config.mode === 'groups' ? 'variants' : 'none')
+        this.groupDepth = config.groupDepth ?? config.mode === 'groups'
+        this.sequences = config.mode !== 'groups'
+        if (config.mode === 'groups') this.mode = 'overview'
+        this.sortBy = config.sortBy || 'start'
         this.colorBy = config.colorBy || 'change'
         this.rowHeight = config.rowHeight || (big ? 5 : 11)
         this.pack = !!config.pack
@@ -33,7 +37,11 @@ export class MsaTrack extends Track {
         this.groupCache = {}
     }
 
-    get scaled() { return this.mode === 'overview' || this.mode === 'fragments' }
+    get scaled() { return this.mode === 'overview' ? this.showsSequences : this.mode === 'fragments' }
+    /** Without its sequences a group is only its depth and change, so one of the two is always shown. */
+    get showsSequences() { return this.sequences || !this.groupDepth || !this.grouped }
+    /** True if the overview has groups to tell apart. A single one would only repeat the depth track. */
+    get grouped() { return this.mode === 'overview' && this.groupBy !== 'none' && this.groups().length > 1 }
     get fitLimit() { return 1200 }      // thousands of rows would push the other tracks off the page
 
     summary() {
@@ -45,15 +53,20 @@ export class MsaTrack extends Track {
         const change = (key, f) => v => { this[key] = v; this.version++; f?.(v) }
         const list = [{type: 'segment', label: 'View', primary: true, value: this.mode, options: MsaTrack.modes, set: v => this.setMode(v)}]
         if (this.mode === 'fragments') return list
-        if (this.mode === 'groups') {
-            const options = [['variants', 'Linked variants'], ['divergence', 'Divergence'], ['start', '5′ start']]
+        const overview = this.mode === 'overview'
+        if (overview) {
+            const options = [['none', 'None'], ['variants', 'Linked variants'], ['divergence', 'Divergence'], ['start', '5′ start']]
             list.push({type: 'select', label: 'Group', value: this.groupBy, options, set: change('groupBy')})
-            return list
+            if (this.grouped) {
+                list.push({type: 'toggle', label: 'Depth and change', title: 'Show the depth of each group, and where it differs from the consensus', value: this.groupDepth, set: change('groupDepth')})
+                if (this.groupDepth) list.push({type: 'toggle', label: 'Sequences', title: 'Show the sequences of each group', value: this.sequences, set: change('sequences')})
+                if (!this.showsSequences) return list
+            }
         }
         const base = /^base:(\d+)$/.exec(this.sortBy)
         list.push({
-            type: 'select', label: 'Sort', value: this.sortBy, set: change('sortBy'),
-            options: [['variants', 'Linked variants'], ['start', 'Start'], ['divergence', 'Divergence'], ['length', 'Length'], ['strand', 'Strand'], ['name', 'Name'], ['file', 'File order'],
+            type: 'select', label: 'Sort', value: overview && this.sortBy === 'variants' ? 'start' : this.sortBy, set: change('sortBy'),
+            options: [...(overview ? [] : [['variants', 'Linked variants']]), ['start', 'Start'], ['divergence', 'Divergence'], ['length', 'Length'], ['strand', 'Strand'], ['name', 'Name'], ['file', 'File order'],
                 ...(base ? [[this.sortBy, `Base at ${Number(base[1]) + 1}`]] : [])]
         })
         if (this.mode === 'overview') {
@@ -75,10 +88,9 @@ export class MsaTrack extends Track {
     }
 
     legend() {
-        if (this.mode === 'overview') return [{label: 'Identical to consensus', color: rgb(ramp(0))}, {label: `${FULL_RAMP * 100}% different`, color: rgb(ramp(1))}, {label: 'White: no sequence'}]
-        if (this.mode === 'fragments') return [{label: '1 copy', color: rgb(ramp(0.25))}, {label: 'Most copies', color: rgb(ramp(1))}]
         const change = [{label: 'Transition', color: TS}, {label: 'Transversion', color: TV}, {label: 'CpG change', color: CPG_COLOR}]
-        if (this.mode === 'groups') return this.ungrouped() ? [] : change
+        if (this.mode === 'overview') return [...(this.grouped && this.groupDepth ? change : []), ...(this.showsSequences ? [{label: 'Identical to consensus', color: rgb(ramp(0))}, {label: `${FULL_RAMP * 100}% different`, color: rgb(ramp(1))}, {label: 'White: no sequence'}] : [])]
+        if (this.mode === 'fragments') return [{label: '1 copy', color: rgb(ramp(0.25))}, {label: 'Most copies', color: rgb(ramp(1))}]
         return [...(this.colorBy === 'base' ? Object.entries(BASES).map(([label, color]) => ({label, color})) : change),
             {label: 'Insertion', color: INS}, {label: 'Deletion', color: DEL, shape: 'line'}]
     }
@@ -86,14 +98,14 @@ export class MsaTrack extends Track {
     // ---- Row order ------------------------------------------------------------------------------
 
     groups() {
-        const by = this.mode === 'groups' ? this.groupBy : this.sortBy === 'variants' ? 'variants' : 'none'
+        const by = this.mode === 'overview' ? this.groupBy : this.sortBy === 'variants' ? 'variants' : 'none'
         return this.groupCache[by] ??= this.#makeGroups(by).filter(g => g.rows.length)
     }
 
     #makeGroups(by) {
         const rows = this.msa.rows
         if (by === 'variants') {
-            return clusterRows(this.msa).map(g => ({rows: g.rows, label: g.variants.length ? g.variants.join(' ') : 'No linked variants found'}))
+            return clusterRows(this.msa).map(g => ({rows: g.rows, label: g.variants.join(' ') || 'No variants of its own'}))
         }
         if (by === 'divergence') {
             const order = [...rows].sort((a, b) => a.divergence - b.divergence), n = order[0].divergence === order.at(-1).divergence ? 1 : Math.min(4, order.length)
@@ -112,18 +124,35 @@ export class MsaTrack extends Track {
         return [{rows: rows.map(r => r.index), label: ''}]
     }
 
-    /** Why there is nothing to compare, when every sequence falls in one group: its profile would only repeat the depth track. */
+    /** Why a grouping shows no groups */
     ungrouped() {
-        const groups = this.groups(), n = this.msa.rows.length
-        if (groups.length > 1) return ''
-        if (n === 1) return 'There is only one sequence, so there are no groups to compare.'
+        const n = this.msa.rows.length
+        if (this.mode !== 'overview' || this.groupBy === 'none' || this.groups().length > 1) return ''
+        if (n === 1) return 'Not grouped: there is only one sequence.'
         const all = `all ${n.toLocaleString('en-US')} sequences`
-        const why = {
-            divergence: `One group: ${all} have the same divergence.`,
-            start: `One group: ${all} start in the same part of the consensus.`
-        }[this.groupBy] || `No linked variants found: ${all} are in one group.`
-        return `${why} Options has other ways to group them.`
+        return `Not grouped: ${{
+            divergence: `${all} have the same divergence`, start: `${all} start in the same part of the consensus`
+        }[this.groupBy] || `no linked variants found in ${all}`}.`
     }
+
+    /** Height of the overview that does not depend on the number of sequences: headings and depths */
+    get groupHeight() {
+        if (!this.grouped) return this.ungrouped() ? GROUP_HEAD : 0
+        return this.layout().spans.length * (GROUP_HEAD + (this.groupDepth ? GROUP_DEPTH : 0) + (this.showsSequences ? GROUP_GAP : 0))
+    }
+    /** Where the parts of the overview are: a heading, depth and sequences for each group, in `height` pixels. */
+    blocks(height) {
+        const {lines, spans} = this.layout(), room = height - this.groupHeight, depth = this.grouped && this.groupDepth ? GROUP_DEPTH : 0
+        const head = this.groupHeight ? GROUP_HEAD : 0, least = this.showsSequences ? Math.min(6, room / spans.length) : 0
+        let y = 0
+        return spans.map(s => {
+            const map = this.showsSequences ? least + (room - least * spans.length) * (s.to - s.from) / lines.length : 0
+            const b = {...s, y, depthY: y + head, mapY: y + head + depth, map}
+            y = b.mapY + map + (this.grouped && this.showsSequences ? GROUP_GAP : 0)
+            return {...b, end: y}
+        })
+    }
+    resize(height) { this.plotHeight = this.mode === 'overview' ? Math.max(60, height - this.groupHeight) : height }
 
     /** Lines of row indices, in display order, with the extent of each group. */
     layout() {
@@ -146,7 +175,7 @@ export class MsaTrack extends Track {
                     lines[from + k].push(i)
                 }
             } else for (const i of members.sort((a, b) => cmp(rows[a], rows[b]) || a - b)) lines.push([i])
-            spans.push({from, to: lines.length, label: g.label, count: members.length})
+            spans.push({from, to: lines.length, label: g.label, count: members.length, group: g})
         }
         return this.cached = {key, lines, spans, pack}
     }
@@ -171,16 +200,18 @@ export class MsaTrack extends Track {
     get rowH() { return this.mode === 'residues' ? 15 : this.rowHeight }
 
     contentHeight() {
-        if (this.mode === 'groups') return this.ungrouped() ? 28 : this.groups().length * GROUP_H + 4
         if (this.mode === 'fragments') return Math.max(200, this.plotHeight)
-        if (this.mode === 'overview') return Math.min(this.plotHeight, this.layout().lines.length * 5)
+        if (this.mode === 'overview') {
+            const {lines, spans} = this.layout()
+            return this.groupHeight + (this.showsSequences ? Math.min(this.plotHeight, Math.max(lines.length * 5, spans.length * 10)) : 0)
+        }
         return this.layout().lines.length * this.rowH
     }
 
     // ---- Drawing --------------------------------------------------------------------------------
 
     draw(ctx, view, port) {
-        this[{overview: 'drawOverview', groups: 'drawGroups', fragments: 'drawFragments'}[this.mode] || 'drawRows'](ctx, view, port)
+        this[{overview: 'drawOverview', fragments: 'drawFragments'}[this.mode] || 'drawRows'](ctx, view, port)
     }
 
     /** Bands beside the rows of each group; names when rows are tall enough. */
@@ -229,58 +260,87 @@ export class MsaTrack extends Track {
         }
     }
 
-    drawOverview(ctx, view, port) {
-        const {lines} = this.layout(), {msa} = this, axis = view.axis
-        const c0 = Math.max(0, Math.floor(view.start)), c1 = Math.min(axis.columns, Math.ceil(view.end)), n = c1 - c0
-        const W = Math.max(1, Math.min(n, Math.round(view.width))), H = Math.max(1, Math.min(lines.length, Math.round(port.height)))
-        const key = [this.version, c0, c1, W, H, axis.columns].join()
-        if (this.image?.key !== key) {
-            const present = new Float32Array(W * H), different = new Float32Array(W * H), xCells = new Uint32Array(W), yCells = new Uint32Array(H)
-            const xOf = Int32Array.from({length: n}, (_, i) => Math.floor(i * W / n))
-            for (let i = 0; i < n; i++) xCells[xOf[i]]++
-            lines.forEach((line, l) => {
-                const y = Math.floor(l * H / lines.length), row = msa.rows[line[0]]
-                yCells[y]++
-                // Only the part this copy covers
-                const from = Math.max(0, axis.x0(row.start) - c0), to = Math.min(n, axis.x1(row.end) - c0)
-                for (let i = from; i < to; i++) {
-                    const ins = axis.insertion(c0 + i), o = y * W + xOf[i]
-                    if (ins >= 0) { if (row.cells[ins] !== 45) present[o]++; continue }
-                    const k = msa.classAt(row, axis.expanded ? axis.position(c0 + i) : c0 + i)
-                    if (k === ABSENT || k === DELETION) continue
-                    present[o]++
-                    if (k === TRANSITION || k === TRANSVERSION) different[o]++
-                    else if (k === CPG) different[o] += 0.35     // recessive here too
-                }
-            })
-            // Smoothing averages the difference over neighbouring cells of the same row, weighted by bases present
-            const half = Math.floor(this.smooth * W / n / 2)
-            const share = (o, x) => {
-                let p = 0, d = 0
-                for (let i = Math.max(0, x - half); i <= Math.min(W - 1, x + half); i++) { p += present[o + i]; d += different[o + i] }
-                return d / p
+    drawOverview(ctx, view, {top, height}) {
+        const {axis} = view, c0 = Math.max(0, Math.floor(view.start)), c1 = Math.min(axis.columns, Math.ceil(view.end))
+        const full = this.showsSequences ? height : this.groupHeight, note = this.ungrouped()
+        const key = [this.version, c0, c1, Math.round(view.width), axis.columns].join()
+        if (this.images?.key !== key) this.images = {key, list: new Map()}
+        this.blocks(full).forEach((b, k) => {
+            if (b.y > top + height || b.end < top) return
+            const n = `${b.count.toLocaleString('en-US')} sequence${b.count === 1 ? '' : 's'}`
+            ctx.textBaseline = 'middle'
+            ctx.textAlign = 'left'
+            ctx.fillStyle = INK2
+            if (this.grouped) {
+                const divergence = `${pct(this.#profile(b.group).divergence)} mean divergence`
+                ctx.font = `11px ${FONT}`
+                ctx.fillText(fit(ctx, `${b.label} · ${divergence}`, view.width), view.left, b.y - top + 10)
+                ctx.font = `bold 11px ${FONT}`
+                ctx.fillStyle = INK
+                ctx.fillText(n, 10, b.y - top + 10)
+                ctx.fillStyle = k % 2 ? '#aab5c0' : '#6f7d8b'
+                ctx.fillRect(view.left - 5, b.depthY - top, 3, b.mapY + b.map - b.depthY)
+                if (this.groupDepth) this.#drawDepth(ctx, view, b.group, b.depthY - top, GROUP_DEPTH - 5)
+            } else {
+                ctx.font = `11px ${FONT}`
+                if (note) ctx.fillText(fit(ctx, note, view.width), view.left, 10 - top)
+                ctx.font = `10px ${FONT}`
+                ctx.fillText(n, 10, b.mapY - top + 8)
             }
-            const canvas = document.createElement('canvas')
-            canvas.width = W
-            canvas.height = H
-            const g = canvas.getContext('2d'), image = g.createImageData(W, H)
-            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-                const o = y * W + x, cells = xCells[x] * yCells[y]
-                if (!present[o]) continue
-                const [r, gg, b] = ramp(share(y * W, x) / FULL_RAMP)
-                image.data.set([r, gg, b, Math.round(255 * present[o] / cells)], o * 4)
+            if (!b.map) return
+            const H = Math.max(1, Math.min(b.to - b.from, Math.round(b.map))), at = `${k},${H}`
+            if (!this.images.list.has(at)) {
+                if (this.images.list.size > 40) this.images.list.clear()        // while the height is dragged
+                this.images.list.set(at, this.#shade(this.layout().lines.slice(b.from, b.to), axis, c0, c1, view, H))
             }
-            g.putImageData(image, 0, 0)
-            this.image = {key, canvas}
+            ctx.save()
+            view.clip(ctx, height)
+            ctx.imageSmoothingEnabled = false
+            ctx.drawImage(this.images.list.get(at), view.px(c0), b.mapY - top, view.px(c1) - view.px(c0), b.map)
+            ctx.restore()
+        })
+    }
+
+    /** An image of these sequences, shaded by their difference from the consensus */
+    #shade(lines, axis, c0, c1, view, H) {
+        const {msa} = this, n = c1 - c0, W = Math.max(1, Math.min(n, Math.round(view.width)))
+        const present = new Float32Array(W * H), different = new Float32Array(W * H), xCells = new Uint32Array(W), yCells = new Uint32Array(H)
+        const xOf = Int32Array.from({length: n}, (_, i) => Math.floor(i * W / n))
+        for (let i = 0; i < n; i++) xCells[xOf[i]]++
+        lines.forEach((line, l) => {
+            const y = Math.floor(l * H / lines.length), row = msa.rows[line[0]]
+            yCells[y]++
+            // Only the part this copy covers
+            const from = Math.max(0, axis.x0(row.start) - c0), to = Math.min(n, axis.x1(row.end) - c0)
+            for (let i = from; i < to; i++) {
+                const ins = axis.insertion(c0 + i), o = y * W + xOf[i]
+                if (ins >= 0) { if (row.cells[ins] !== 45) present[o]++; continue }
+                const k = msa.classAt(row, axis.expanded ? axis.position(c0 + i) : c0 + i)
+                if (k === ABSENT || k === DELETION) continue
+                present[o]++
+                if (k === TRANSITION || k === TRANSVERSION) different[o]++
+                else if (k === CPG) different[o] += 0.35     // recessive here too
+            }
+        })
+        // Smoothing averages the difference over neighbouring cells of the same row, weighted by bases present
+        const half = Math.floor(this.smooth * W / n / 2)
+        const share = (o, x) => {
+            let p = 0, d = 0
+            for (let i = Math.max(0, x - half); i <= Math.min(W - 1, x + half); i++) { p += present[o + i]; d += different[o + i] }
+            return d / p
         }
-        const rowH = port.height / lines.length
-        this.#gutter(ctx, view, port, rowH)
-        ctx.save()
-        view.clip(ctx, port.height)
-        ctx.imageSmoothingEnabled = false
-        ctx.drawImage(this.image.canvas, view.px(c0), 0, view.px(c1) - view.px(c0), port.height)
-        this.#separators(ctx, view, port, rowH)
-        ctx.restore()
+        const canvas = document.createElement('canvas')
+        canvas.width = W
+        canvas.height = H
+        const g = canvas.getContext('2d'), image = g.createImageData(W, H)
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+            const o = y * W + x, cells = xCells[x] * yCells[y]
+            if (!present[o]) continue
+            const [r, gg, b] = ramp(share(y * W, x) / FULL_RAMP)
+            image.data.set([r, gg, b, Math.round(255 * present[o] / cells)], o * 4)
+        }
+        g.putImageData(image, 0, 0)
+        return canvas
     }
 
     drawRows(ctx, view, port) {
@@ -377,59 +437,37 @@ export class MsaTrack extends Track {
         return group.profile = d
     }
 
-    /** One profile per group: grey height = share of the group present, colour = share that differs. */
-    drawGroups(ctx, view, {top, height}) {
-        const note = this.ungrouped()
-        if (note) {
-            ctx.font = `11px ${FONT}`
-            ctx.textAlign = 'left'
-            ctx.textBaseline = 'middle'
-            ctx.fillStyle = INK2
-            ctx.fillText(fit(ctx, note, view.width), view.left, 12 - top)
-            return
-        }
-        const [a, b] = view.range(), H = GROUP_H - 22
-        this.groups().forEach((g, k) => {
-            const y = k * GROUP_H - top + 18
-            if (y > height || y + GROUP_H < 0) return
-            const f = this.#profile(g), n = g.rows.length
-            ctx.textBaseline = 'middle'
-            ctx.textAlign = 'left'
-            ctx.fillStyle = INK
-            ctx.font = `bold 11px ${FONT}`
-            ctx.fillText(`${n.toLocaleString('en-US')} sequences`, 10, y + 8)
-            ctx.fillStyle = INK2
-            ctx.font = `10px ${FONT}`
-            ctx.fillText(`${pct(f.divergence)} divergence`, 10, y + 23)
-            ctx.fillText(fit(ctx, g.label, view.width), view.left, y - 9)
-            ctx.save()
-            view.clip(ctx, height)
-            const bins = new Map()
-            for (let p = a; p < b; p++) {
-                const [x, w] = view.bar(p), dp = f.depth[p] || 1
-                const v = [f.present[p] / n, f.ts[p] / dp, f.tv[p] / dp, f.cpg[p] / dp, w], q = bins.get(x)
-                if (!q) bins.set(x, v)
-                else {
-                    q[0] = Math.max(q[0], v[0])
-                    if (v[1] + v[2] + v[3] > q[1] + q[2] + q[3]) q.splice(1, 3, v[1], v[2], v[3])
-                }
+    /** Grey height: share of the group present. Colour: share of those that differ. */
+    #drawDepth(ctx, view, group, y, H) {
+        const [a, b] = view.range(), f = this.#profile(group), n = group.rows.length, bins = new Map()
+        ctx.save()
+        ctx.beginPath()
+        ctx.rect(view.left, y, view.width, H + 1)
+        ctx.clip()
+        for (let p = a; p < b; p++) {
+            const [x, w] = view.bar(p), dp = f.depth[p] || 1
+            const v = [f.present[p] / n, f.ts[p] / dp, f.tv[p] / dp, f.cpg[p] / dp, w], q = bins.get(x)
+            if (!q) bins.set(x, v)
+            else {
+                q[0] = Math.max(q[0], v[0])
+                if (v[1] + v[2] + v[3] > q[1] + q[2] + q[3]) q.splice(1, 3, v[1], v[2], v[3])
             }
-            const gap = view.scale >= 4 ? 1 : 0
-            ctx.fillStyle = BAR
-            for (const [x, q] of bins) ctx.fillRect(x, y + H * (1 - q[0]), q[4], H * q[0])
-            // Changes are a share of the sequences covering the position, drawn within the grey area
-            ;[[TS, 1], [TV, 2], [CPG_COLOR, 3]].forEach(([c, i]) => {
-                ctx.fillStyle = c
-                for (const [x, q] of bins) {
-                    let y0 = 0
-                    for (let j = 1; j <= i; j++) y0 += q[j]
-                    ctx.fillRect(x, y + H - H * q[0] * y0, q[4] - gap, H * q[0] * q[i])
-                }
-            })
-            ctx.fillStyle = FAINT
-            ctx.fillRect(view.left, y + H, view.width, 1)
-            ctx.restore()
+        }
+        const gap = view.scale >= 4 ? 1 : 0
+        ctx.fillStyle = '#ebeef2'      // lighter than the sequences below
+        for (const [x, q] of bins) ctx.fillRect(x, y + H * (1 - q[0]), q[4], H * q[0])
+        // Changes are a share of the sequences covering the position, drawn within the grey area
+        ;[[TS, 1], [TV, 2], [CPG_COLOR, 3]].forEach(([c, i]) => {
+            ctx.fillStyle = c
+            for (const [x, q] of bins) {
+                let y0 = 0
+                for (let j = 1; j <= i; j++) y0 += q[j]
+                ctx.fillRect(x, y + H - H * q[0] * y0, q[4] - gap, H * q[0] * q[i])
+            }
         })
+        ctx.fillStyle = FAINT
+        ctx.fillRect(view.left, y + H, view.width, 1)
+        ctx.restore()
     }
 
     #fragmentBins(view, height) {
@@ -482,7 +520,12 @@ export class MsaTrack extends Track {
     // ---- Interaction ----------------------------------------------------------------------------
 
     /** Overview rows can be thinner than a pixel, so details there are shown only on a click. */
-    hover(...at) { return this.mode === 'overview' ? undefined : this.hit(...at) }
+    hover(x, y, view, height) {
+        if (this.mode !== 'overview') return this.hit(x, y, view, height)
+        const b = this.grouped && this.#blockAt(y, height)
+        return b && y < b.mapY ? this.hit(x, y, view, height) : undefined
+    }
+    #blockAt(y, height) { return this.blocks(this.showsSequences ? height : this.groupHeight).find(b => y >= b.y && y < b.end) }
     hit(x, y, view, height) {
         const {msa} = this, p = view.axis.position(view.col(x))
         if (this.mode === 'fragments') {
@@ -497,10 +540,10 @@ export class MsaTrack extends Track {
                 copy: [['Copy names', () => best.rows.map(q => q.name).join('\n')]]
             }
         }
-        if (this.mode === 'groups') {
-            if (this.ungrouped()) return
-            const g = this.groups()[Math.floor(y / GROUP_H)]
-            if (!g) return
+        const block = this.mode === 'overview' && this.#blockAt(y, height)
+        if (this.mode === 'overview' && (!block || (!this.grouped && y < block.mapY))) return
+        if (block && y < block.mapY) {
+            const g = block.group
             const f = this.#profile(g), fields = [['Sequences', g.rows.length], ['Divergence', pct(f.divergence)]]
             if (x >= view.left && p >= 0) {
                 const n = {}
@@ -509,7 +552,8 @@ export class MsaTrack extends Track {
             }
             return {title: g.label || 'All sequences', fields, copy: [['Copy names', () => g.rows.map(i => msa.rows[i].name).join('\n')]]}
         }
-        const {lines} = this.layout(), h = this.mode === 'overview' ? height / lines.length : this.rowH, line = lines[Math.floor(y / h)]
+        const {lines} = this.layout()
+        const line = lines[block ? block.from + Math.min(block.to - block.from - 1, Math.floor((y - block.mapY) / block.map * (block.to - block.from))) : Math.floor(y / this.rowH)]
         if (!line) return
         const i = line.length === 1 ? line[0] : line.find(q => p >= msa.rows[q].start && p < msa.rows[q].end)
         return i === undefined ? undefined : this.#rowInfo(msa.rows[i], x >= view.left ? p : -1, view.axis.insertion(view.col(x)))
@@ -533,7 +577,7 @@ export class MsaTrack extends Track {
 
     menu(x, y, view) {
         const p = view.axis.position(view.col(x))
-        if (x < view.left || p < 0 || this.mode === 'groups' || this.mode === 'fragments') return []
+        if (x < view.left || p < 0 || this.mode === 'fragments' || !this.showsSequences) return []
         return [[`Sort by base at ${p + 1}`, () => { this.sortBy = `base:${p}`; this.version++ }]]
     }
 }

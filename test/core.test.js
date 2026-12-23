@@ -101,30 +101,54 @@ test('SVG context escapes text, nests clips and restores state', () => {
     assert.equal(c.clipId, ''); assert.equal(c.tx, 0)
 })
 
-test('Groups view: one group is a sentence, not a copy of the depth track', () => {
-    const track = (groupBy, m) => new MsaTrack({mode: 'groups', groupBy}, {msa: m})
-    const same = msa('ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC')
-    for (const [by, text] of [[undefined, /No linked variants found: all 2 seq/], ['variants', /No linked variants/], ['divergence', /same divergence/], ['start', /same part/]]) {
-        const t = track(by, same)
-        assert.match(t.ungrouped(), text)
-        assert.deepEqual(t.legend(), [])
-        assert.ok(t.contentHeight() < 40)
-    }
-    assert.match(track('start', msa('ACGT', 'ACGT')).ungrouped(), /only one sequence/)
-    const starts = track('start', msa('ACGTACGTAC', 'ACGTACGTAC', '......GTAC'))
-    assert.equal(starts.ungrouped(), '')
-    assert.equal(starts.contentHeight(), 2 * 58 + 4)
-    assert.equal(starts.legend().length, 3)
-})
+const track = (config, ...seqs) => new MsaTrack(config, {msa: msa(...seqs)})
+const labels = t => t.controls().map(c => c.label)
 
-test('Only the Groups view groups; the other views sort', () => {
-    const labels = mode => new MsaTrack({mode}, {msa: msa('ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC')}).controls().map(c => c.label)
-    assert.deepEqual(labels('groups'), ['View', 'Group'])
-    for (const mode of ['overview', 'differences', 'residues']) {
-        assert.ok(!labels(mode).includes('Group') && labels(mode).includes('Sort'), mode)
+test('Overview: no groups unless asked for', () => {
+    const t = track({mode: 'overview'}, 'ACGTACGTAC', 'ACGTACGTAC', 'ACCTACGTAC')
+    assert.equal(t.groupBy, 'none')
+    assert.deepEqual([t.grouped, t.groupHeight, t.ungrouped()], [false, 0, ''])
+    assert.deepEqual(labels(t).slice(0, 3), ['View', 'Group', 'Sort'])
+})
+test('Overview: groups have a heading, and depth and sequences if wanted', () => {
+    const t = track({mode: 'overview', groupBy: 'start'}, 'ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC', '......GTAC')
+    const set = (label, v) => t.controls().find(c => c.label === label).set(v)
+    assert.equal(t.grouped, true)
+    assert.ok(labels(t).includes('Depth and change') && !labels(t).includes('Sequences'))
+    assert.equal(t.groupDepth, false)
+    let h = t.contentHeight(), [a, b] = t.blocks(h)
+    assert.equal(a.mapY, a.depthY)
+    assert.ok(a.map > b.map && b.map >= 6 && Math.abs(b.end - h) < 1e-6)
+    set('Depth and change', true)
+    assert.equal(t.contentHeight(), h + 80)
+    assert.equal(t.blocks(h + 80)[0].mapY - t.blocks(h + 80)[0].depthY, 40)
+    set('Sequences', false)
+    assert.deepEqual([t.scaled, t.contentHeight()], [false, 2 * 58])
+    assert.ok(!labels(t).includes('Sort'))
+    set('Depth and change', false)      // the sequences come back: something has to be shown
+    assert.equal(t.showsSequences, true)
+})
+test('Overview: a single group never repeats the depth track', () => {
+    const same = ['ACGTACGTAC', 'ACGTACGTAC', 'ACGTACGTAC']
+    for (const [groupBy, text] of [['variants', /no linked variants found in all 2 seq/], ['divergence', /same divergence/], ['start', /same part/]]) {
+        const t = track({mode: 'overview', groupBy, groupDepth: true}, ...same)
+        assert.match(t.ungrouped(), text)
+        assert.equal(t.grouped, false)
+        assert.ok(!labels(t).includes('Depth and change'))
+        assert.ok(t.showsSequences && t.blocks(100)[0].map > 0)
+        assert.ok(!t.legend().some(l => l.label === 'Transition'))
     }
-    const t = new MsaTrack({mode: 'overview', sortBy: 'start', groupBy: 'divergence'}, {msa: msa('ACGTACGTAC', 'ACGTACGTAC', 'ACCTACGTAC')})
-    assert.equal(t.groups().length, 1)
-    t.mode = 'groups'
-    assert.equal(t.groups().length, 2)
+    assert.match(track({mode: 'overview', groupBy: 'start'}, 'ACGT', 'ACGT').ungrouped(), /only one sequence/)
+})
+test('The other views sort, by linked variants too', () => {
+    for (const mode of ['differences', 'residues']) {
+        const t = track({mode, groupBy: 'divergence'}, 'ACGTACGTAC', 'ACGTACGTAC', 'ACCTACGTAC')
+        assert.ok(!labels(t).includes('Group'))
+        assert.ok(t.controls().find(c => c.label === 'Sort').options.some(([v]) => v === 'variants'))
+        assert.equal(t.groups().length, 1)
+    }
+})
+test('The old "groups" mode is the overview without sequences', () => {
+    const t = track({mode: 'groups', groupBy: 'start'}, 'ACGTACGTAC', 'ACGTACGTAC', '......GTAC')
+    assert.deepEqual([t.mode, t.groupDepth, t.showsSequences], ['overview', true, false])
 })
