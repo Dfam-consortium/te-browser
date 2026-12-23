@@ -37,7 +37,7 @@ Track objects written for `dfam_igv.js` (`annotation`, `chain`, `selfpair` with 
 | `crosshair` | `true` to start with the crosshair on; the Crosshair button switches it |
 | `openFiles` | `false` hides "Open…" and turns off drag and drop |
 
-`dfamTracks({tandemRepeats, selfAlignments, relationships, proteins})` turns records from the Dfam API into tracks.
+`dfamTracks({codingSequences, tandemRepeats, selfAlignments, relationships, proteins})` turns records from the Dfam API into tracks.
 
 To use it from another project:
 
@@ -54,7 +54,7 @@ Methods: `setRange(from, to)`, `range`, `zoom(factor)`, `addTrack(config)`, `rem
 | View | Shows |
 |---|---|
 | Overview | Every sequence at once, shaded by difference from the consensus |
-| Groups | One profile per group of sequences: linked variants, divergence, or 5′ start. When every sequence falls in one group, a sentence says so |
+| Groups | One profile per group of sequences: linked variants, divergence, or 5′ start. When every sequence falls in one group, a sentence says so. The other views have rows to sort instead, by linked variants among others |
 | Differences | One row per sequence with only the changes marked |
 | Residues | Bases |
 | Fragments | Each copy placed by its start and end on the consensus |
@@ -72,6 +72,10 @@ The `chain` track shows which parts of the consensus align to related families. 
 The drawing follows the RepeatMasker track of the UCSC Genome Browser. The numbers above a box are the positions of its edges in the other family. Raised dashed lines are bases of the other family that are not aligned. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale: an outer one ends in an arrow, and between two pieces the number is above the line.
 
 Pieces are joined only if they are a simple insertion or deletion apart, or about the same distance apart in both sequences (`src/chain.js`). A peak between them means that the consensus has extra sequence there. Pieces that overlap by more than 10 bp, or are in another order, are left separate. "Join fragments" in the options, or `join: false`, turns joining off. Features with several `components` are drawn as supplied.
+
+## Coding sequences
+
+The `coding` track shows curated coding sequences, given the `coding_seqs` of a family from the Dfam API. It looks like the protein homology track, in a colour of its own. Stored proteins may have been read through frameshifts, so when a protein does not fit its bases three at a time it is aligned to them (`src/translate.js`). Frameshifts found that way are marked.
 
 ## Arranging tracks
 

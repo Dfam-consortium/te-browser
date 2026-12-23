@@ -6,13 +6,13 @@ import {parseBed, parseFastaRecords} from './formats/text.js'
 import {RulerTrack} from './tracks/ruler.js'
 import {ConservationTrack} from './tracks/conservation.js'
 import {MsaTrack} from './tracks/msa.js'
-import {FeatureTrack, ChainTrack, ProteinTrack, SelfPairTrack} from './tracks/features.js'
+import {FeatureTrack, ChainTrack, ProteinTrack, CodingTrack, SelfPairTrack} from './tracks/features.js'
 import {CSS} from './style.js'
 import {FONT, INK, INK2} from './theme.js'
 
 const GUTTER = 156, MIN_HEIGHT = 40, RIGHT = 18, MAX_SCALE = 24
 const trackTypes = new Map([['msa', MsaTrack], ['conservation', ConservationTrack], ['annotation', FeatureTrack],
-    ['chain', ChainTrack], ['protein', ProteinTrack], ['selfpair', SelfPairTrack]])
+    ['chain', ChainTrack], ['protein', ProteinTrack], ['coding', CodingTrack], ['selfpair', SelfPairTrack]])
 
 /** Add a track type: a subclass of Track. */
 export const registerTrack = (type, constructor) => trackTypes.set(type, constructor)

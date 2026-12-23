@@ -39,7 +39,7 @@ export class TEBrowser {
 export function createBrowser(container: HTMLElement, config: BrowserConfig): Promise<TEBrowser>;
 /** Tracks from the Dfam API's records. */
 export function dfamTracks(records: {
-  tandemRepeats?: object[] | null; selfAlignments?: object[] | null; relationships?: object[] | null; proteins?: object[] | null;
+  codingSequences?: object[] | null; tandemRepeats?: object[] | null; selfAlignments?: object[] | null; relationships?: object[] | null; proteins?: object[] | null;
 }): TrackConfig[];
 export function registerTrack(type: string, constructor: new (config: any, browser: any) => Track): void;
 export function registerAlignmentFormat(format: object): void;

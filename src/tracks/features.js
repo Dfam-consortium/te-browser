@@ -1,6 +1,7 @@
 import {Track} from './track.js'
 import {classify, consensusCodes, MATCH, AMBIGUOUS} from '../msa.js'
 import {joinFragments, gapBetween} from '../chain.js'
+import {codingPositions, inFrame, placeResidues} from '../translate.js'
 import {findStructures, describeStructure} from '../repeats.js'
 import {FONT, MONO, INK, INK2, DEL, INS, GRID, classColor, classOf} from '../theme.js'
 
@@ -428,25 +429,11 @@ export class ChainTrack extends FeatureTrack {
     }
 }
 
-const CODE = {}
-;[...'TCAG'].forEach((a, i) => [...'TCAG'].forEach((b, j) => [...'TCAG'].forEach((c, k) => {
-    CODE[a + b + c] = 'FFLLSSSSYY**CC*WLLLLPPPPHHQQRRRRIIIMTTTTNNKKSSRRVVVVAAAADDEEGGGG'[i * 16 + j * 4 + k]
-})))
-const COMPLEMENT = {A: 'T', C: 'G', G: 'C', T: 'A'}
-
 /** Protein homology with the aligned amino acids; residues unlike the translated consensus are marked. */
 export class ProteinTrack extends FeatureTrack {
     codons(f) {
-        if (f.codons) return f.codons
-        const bases = []
-        for (const e of [...(f.exons || [f])].sort((a, b) => a.start - b.start)) for (let p = e.start; p < e.end; p++) bases.push(p)
-        if (f.strand === '-') bases.reverse()
-        const seq = this.browser.consensus
-        return f.codons = Array.from({length: Math.min(f.oSequence.length, Math.floor(bases.length / 3))}, (_, i) => {
-            const at = bases.slice(i * 3, i * 3 + 3)
-            const own = CODE[at.map(p => f.strand === '-' ? COMPLEMENT[seq[p]] : seq[p]).join('')], aa = f.oSequence[i].toUpperCase()
-            return {at, aa, same: own === aa}
-        })
+        const exons = [...(f.exons || [f])].sort((a, b) => f.strand === '-' ? b.start - a.start : a.start - b.start)
+        return f.codons ??= inFrame(this.browser.consensus, codingPositions(exons, f.strand), f.strand, f.oSequence)
     }
     drawBody(ctx, f, x0, x1, y, view) {
         super.drawBody(ctx, f, x0, x1, y, view.scale * 3 >= 8 && f.oSequence ? {...view, left: 0, right: -1, x0: p => view.x0(p), x1: p => view.x1(p)} : view)
@@ -454,7 +441,7 @@ export class ProteinTrack extends FeatureTrack {
         ctx.font = `bold 10px ${MONO}`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        this.codons(f).forEach(({at, aa, same}, i) => {
+        this.codons(f).forEach(({at, aa, same, i}) => {
             // A codon split between exons is drawn at its middle base
             const joined = Math.abs(at[2] - at[0]) === 2, a = view.x0(joined ? Math.min(...at) : at[1]), b = view.x1((joined ? Math.max(...at) : at[1]) + 1)
             if (b < view.left || a > view.right) return
@@ -472,9 +459,39 @@ export class ProteinTrack extends FeatureTrack {
         d.fields[1] && (d.fields[1][0] = 'E-value')
         if (f.oSequence) {
             const c = this.codons(f), i = c.findIndex(q => q.at.includes(p))
-            if (i >= 0) d.fields.unshift([`Residue ${i + 1}`, c[i].aa])
+            if (i >= 0) d.fields.unshift([`Residue ${c[i].i + 1}`, c[i].aa])
             d.copy.push(['Copy protein', () => `>${f.name}\n${f.oSequence}\n`])
         }
+        return d
+    }
+}
+
+const CURATED = '#0f766e'       // no repeat class has this colour
+
+/**
+ * Coding sequences annotated by curators. Drawn like the protein homology, but in one colour of their own.
+ * `exons` are in the order they are translated: some sequences run off the end of the consensus and on at
+ * its start. The stored protein may have been read through frameshifts, so its residues are aligned to the bases.
+ */
+export class CodingTrack extends ProteinTrack {
+    color() { return CURATED }
+    controls() { return super.controls().filter(c => c.label === 'Display') }
+    codons(f) { return f.codons ??= f.oSequence ? placeResidues(this.browser.consensus, codingPositions(f.exons, f.strand), f.strand, f.oSequence) : [] }
+    drawBody(ctx, f, x0, x1, y, view) {
+        super.drawBody(ctx, f, x0, x1, y, view)
+        ctx.fillStyle = INS
+        for (const {at, shift} of this.codons(f)) if (shift) ctx.fillRect((f.strand === '-' ? view.x1(at[0] + 1) : view.x0(at[0])) - 1, y - 2, 2, BOX + 4)
+    }
+    legend() {
+        const shifts = this.features.some(f => this.codons(f).some(c => c.shift))
+        return [...(shifts ? [{label: 'Frameshift', color: INS}] : []), ...super.legend()]
+    }
+    describe(f, p) {
+        const d = super.describe(f, p), residue = d.fields.filter(([k]) => k.startsWith('Residue')), {info = {}} = f
+        const length = f.exons.reduce((n, e) => n + e.end - e.start, 0)
+        d.fields = [...residue, ['Consensus', `${f.exons.map(e => `${e.start + 1} to ${e.end}`).join(', ')}${f.strand === '-' ? ' (-)' : ''}`],
+            ['Length', `${length.toLocaleString('en-US')} bp${f.oSequence ? `, ${f.oSequence.length.toLocaleString('en-US')} aa` : ''}`],
+            ...Object.entries(info).filter(([, v]) => v !== null && v !== undefined && v !== '')]
         return d
     }
 }
