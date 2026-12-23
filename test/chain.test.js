@@ -62,3 +62,10 @@ test('Between fragments: raised line to scale, or numbered when there is no room
     assert.ok(wider.b - wider.a > 20 && wider.over > 0)
     assert.ok(ChainTrack.between(part(0, 300, 0, 300), part(700, 1000, 300, 600), '+', view).peak)
 })
+test('The number between close pieces has a line as wide as itself, and is left out between tiny ones', () => {
+    const view = {scale: 3, x0: p => p * 3, x1: p => p * 3}, part = (start, end, ostart, oend) => ({start, end, ostart, oend})
+    const tigger = ChainTrack.between(part(0, 73, 0, 75), part(73, 348, 327, 602), '+', view)      // Tigger3a against Tigger3c
+    assert.equal(tigger.unaligned, 252)
+    assert.ok(tigger.fits && !tigger.scaled && tigger.b - tigger.a >= 30)
+    assert.equal(ChainTrack.between(part(0, 5, 0, 5), part(5, 10, 300, 305), '+', view).fits, false)
+})

@@ -180,7 +180,7 @@ export class ChainTrack extends FeatureTrack {
             ...super.controls()
         ]
     }
-    get boxTop() { return this.display === 'compact' ? 0 : 24 }
+    get boxTop() { return this.display === 'compact' ? 0 : 28 }
     summary() {
         const n = this.visible().length, families = new Set(this.visible().map(f => f.name)).size, all = this.chains().length
         const text = `${n} hit${n === 1 ? '' : 's'} to ${families} famil${families === 1 ? 'y' : 'ies'}`
@@ -283,11 +283,14 @@ export class ChainTrack extends FeatureTrack {
         const text = bp(n), w = smallWidth(text), m = (x0 + x1) / 2
         this.#dashes(ctx, x0, m - w / 2 - 2, y)
         this.#dashes(ctx, m + w / 2 + 2, x1, y)
+        this.#number(ctx, m, y + 0.5, text)
+    }
+    #number(ctx, x, y, text) {
         ctx.fillStyle = INK2
         ctx.font = `9px ${FONT}`
         ctx.textAlign = 'center'
         ctx.textBaseline = 'middle'
-        ctx.fillText(text, m, y + 0.5)
+        ctx.fillText(text, x, y)
     }
     #path(ctx, ...points) {
         ctx.beginPath()
@@ -322,10 +325,13 @@ export class ChainTrack extends FeatureTrack {
         if (unaligned <= 0) return {x0, x1, unaligned, peak: true, over: x0 > x1 ? (x0 - x1) / 2 + 3 : 0}
         const mid = (x0 + x1) / 2, width = unaligned * view.scale
         const spread = 0.3 * Math.min(view.x1(p.end) - view.x0(p.start), view.x1(q.end) - view.x0(q.start))
-        const room = Math.max(0, x1 - x0) + 2 * spread, need = smallWidth(bp(unaligned)) + 20
+        const room = Math.max(0, x1 - x0) + 2 * spread, text = smallWidth(bp(unaligned)) + 4
         const scaled = width <= Math.max(x1 - x0, Math.min(room, TO_SCALE))
-        const w = scaled ? width : Math.min(room, Math.max(need, x1 - x0 + 12))
-        return {x0, x1, gap, unaligned, scaled, a: mid - w / 2, b: mid + w / 2, fits: w >= need, over: Math.max(0, x0 - (mid - w / 2))}
+        const w = scaled ? width : Math.min(room, Math.max(text, x1 - x0 + 12))
+        // Half a piece on either side, so that the numbers of neighbouring joins cannot meet
+        const fits = text / 2 <= Math.min(mid - (view.x0(p.start) + x0) / 2, (x1 + view.x1(q.end)) / 2 - mid)
+        const a = mid - w / 2, b = mid + w / 2
+        return {x0, x1, gap, unaligned, scaled, a, b, fits, over: Math.max(0, x0 - (scaled || !fits ? a : Math.min(a, mid - text / 2)))}
     }
     drawJoin(ctx, p, q, f, top, view) {
         const j = ChainTrack.between(p, q, f.strand, view), y = top - LANE
@@ -335,7 +341,11 @@ export class ChainTrack extends FeatureTrack {
         this.#path(ctx, [j.x0, top], [j.a, y])
         this.#path(ctx, [j.x1, top], [j.b, y])
         if (j.scaled) this.#dashes(ctx, j.a, j.b, y)
-        else if (j.fits) this.#numbered(ctx, j.a, j.b, y, j.unaligned)
+        else if (j.fits) {
+            // Above the line: the lines sweeping up from the boxes would run through it
+            this.#dashes(ctx, j.a, j.b, y)
+            this.#number(ctx, (j.a + j.b) / 2, y - 6.5, bp(j.unaligned))
+        }
         else {      // no room for the number: two strokes say that the line is not to scale
             const m = (j.a + j.b) / 2
             if (j.b - j.a > 10) { this.#dashes(ctx, j.a, m - 3, y); this.#dashes(ctx, m + 3, j.b, y) }

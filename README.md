@@ -69,7 +69,7 @@ The `selfpair` track takes pairwise alignments of the consensus to itself: `{pst
 
 The `chain` track shows which parts of the consensus align to related families. All the pieces of one family are in the same block of rows, with a band behind them if there are several. "Top hits" picks the families with a hit that no better one mostly covers, and shows all the pieces of those families.
 
-The drawing follows the RepeatMasker track of the UCSC Genome Browser. The numbers above a box are the positions of its edges in the other family. Raised dashed lines are bases of the other family that are not aligned. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale, and an outer one ends in an arrow.
+The drawing follows the RepeatMasker track of the UCSC Genome Browser. The numbers above a box are the positions of its edges in the other family. Raised dashed lines are bases of the other family that are not aligned. A plain line is to scale and an outer one ends in a bar. A line with a number is not to scale: an outer one ends in an arrow, and between two pieces the number is above the line.
 
 Pieces are joined only if they are a simple insertion or deletion apart, or about the same distance apart in both sequences (`src/chain.js`). A peak between them means that the consensus has extra sequence there. Pieces that overlap by more than 10 bp, or are in another order, are left separate. "Join fragments" in the options, or `join: false`, turns joining off. Features with several `components` are drawn as supplied.
 
