@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>TE browser</title>
+<link rel="icon" href="data:,">
+<style>
+body{font:14px/1.5 system-ui,sans-serif;margin:16px;color:#1f2933;background:#f6f7f9}
+nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:0 0 10px;align-items:baseline}
+nav a{color:#1c5fb0}
+nav a[aria-current]{color:inherit;font-weight:600;text-decoration:none}
+</style>
+</head>
+<body>
+<nav id="nav"></nav>
+<main id="view"></main>
+<script type="module">
+import {createBrowser} from './src/index.js'
+
+const base = 'demo/data/'
+const FAMILIES = {
+    AluY: 'AluY, 2,000 sequences',
+    MIR: 'MIR, ancient (25% diverged)',
+    L1HS: 'L1HS 3′ end',
+    SVA_F: 'SVA_F, with self alignments',
+    DR002283232: 'DR002283232 (example with annotation tracks)'
+}
+const WITH_TRACKS = ['SVA_F', 'DR002283232']
+const inline = window.TE_DEMO_DATA      // set by the single-file build
+const nav = document.getElementById('nav')
+const links = Object.entries(FAMILIES).map(([id, text]) => {
+    const a = Object.assign(document.createElement('a'), {href: '#' + id, textContent: text})
+    a.addEventListener('click', e => {      // switch in place: some embedded viewers block navigation
+        e.preventDefault()
+        try { history.replaceState(null, '', '#' + id) } catch { /* not allowed there */ }
+        show(id)
+    })
+    nav.append(a)
+    return [id, a]
+})
+async function show(id) {
+    for (const [k, a] of links) k === id ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')
+    const alignment = inline ? {bytes: Uint8Array.from(atob(inline[id]), c => c.charCodeAt(0)), name: id + '.smsac'} : {url: `${base}${id}.smsac`}
+    const tracks = !WITH_TRACKS.includes(id) ? [] : inline ? inline.tracks[id] : await (await fetch(base + id + '-tracks.json')).json()
+    if (window.browser) await window.browser.load({alignment, tracks})
+    else window.browser = await createBrowser(document.getElementById("view"), {alignment, tracks})
+}
+await show(FAMILIES[location.hash.slice(1)] ? location.hash.slice(1) : 'AluY')
+</script>
+</body>
+</html>

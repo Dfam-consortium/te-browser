@@ -1,0 +1,33 @@
+{
+  "name": "te-browser",
+  "version": "0.1.0",
+  "description": "Browser for transposable element families: a consensus, its seed alignment and annotation tracks",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./core": {
+      "types": "./src/index.d.ts",
+      "default": "./src/core.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "comsa"
+  ],
+  "repository": "github:Dfam-consortium/te-browser",
+  "license": "CC0-1.0",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node --test",
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

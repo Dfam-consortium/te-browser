@@ -1,0 +1,13 @@
+# STOCKHOLM 1.0
+#=GF ID one
+#=GF AC X1.1
+#=GC RF AC.GT
+a:1-4 AC.GT
+b:9-5 ATCGA
+//
+# STOCKHOLM 1.0
+#=GF ID two
+#=GF AC X2.1
+c AAA
+d AAT
+//
