@@ -2,10 +2,12 @@
 The analyses. Each returns records like those of the Dfam API (positions 1-based and closed), and uses the
 settings of the API, so that a report shows what the Dfam website would.
 """
+import os
 import re
 import shutil
 import subprocess
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 MATRIX = Path(__file__).with_name("comparison.matrix")
@@ -183,20 +185,77 @@ def parse_blastx(text):
 
 def bathsearch(tool, query, proteins, tmp, threads=1):
     """BATH translates the DNA itself, and can follow a protein through frameshifts."""
-    models = Path(proteins)
-    if models.suffix != ".bhmm":
-        builder = Path(tool.path).with_name("bathbuild")
-        if not builder.exists():
-            raise ToolMissing(f"bathbuild is needed, because {models.name} is not a BATH model file")
-        models = Path(tmp) / "proteins.bhmm"
-        run([builder, "--fs", "--cpu", threads, models, proteins])
-    table, alignments = Path(tmp) / "bath.tbl", Path(tmp) / "bath.out"
-    try:
-        run([tool.path, "--fs", "--cpu", threads, "-E", "0.001", "--cigar", "--notextw", "--tblout", table, "-o", alignments, models, query])
-    except ToolFailed as e:
-        hint = f"\nIf {models.name} was built without frameshift statistics, add them with: bathconvert --fs new.bhmm {models.name}"
-        raise ToolFailed(f"{e}{hint if models == Path(proteins) else ''}") from None
-    return limit_depth(parse_bath(table.read_text(), alignments.read_text()))
+    if Path(proteins).suffix == ".bhmm":
+        try:
+            table = bath_table(tool, query, proteins, Path(tmp) / "bath.tbl", threads)
+        except ToolFailed as e:
+            name = Path(proteins).name
+            raise ToolFailed(f"{e}\nIf {name} was built without frameshift statistics, add them with: bathconvert --fs new.bhmm {name}") from None
+        return limit_depth(parse_bath(table, model_residues(proteins, bath_names(table))))
+
+    builder = Path(tool.path).with_name("bathbuild")
+    if not builder.exists():
+        raise ToolMissing(f"bathbuild is needed, because {Path(proteins).name} is not a BATH model file")
+
+    # The threads of BATH share out DNA sequences, and here is only one. So share out the proteins instead
+    def part(i, group):
+        fasta, models = Path(tmp) / f"part{i}.fa", Path(tmp) / f"part{i}.bhmm"
+        fasta.write_text("".join(f">{name}\n{residues}\n" for name, residues in group))
+        run([builder, "--fs", "--cpu", 1, models, fasta])
+        return bath_table(tool, query, models, Path(tmp) / f"part{i}.tbl")
+
+    # BATH leaves out stop codons (*), which would move the residues after them
+    residues = {name: re.sub("[^A-Za-z]", "X", s.rstrip("*")) for name, s in read_proteins(proteins).items()}
+    residues = {name: s for name, s in residues.items() if s}
+    groups = share_out(residues, threads)
+    if not groups:
+        raise ToolFailed(f"There are no proteins in {Path(proteins).name}")
+    with ThreadPoolExecutor(len(groups)) as pool:
+        table = "".join(pool.map(part, range(len(groups)), groups))
+    return limit_depth(parse_bath(table, residues))
+
+
+def bath_table(tool, query, models, table, threads=1):
+    run([tool.path, "--fs", "--cpu", threads, "-E", "0.001", "--cigar", "--noali", "--tblout", table, "-o", os.devnull, models, query])
+    return Path(table).read_text()
+
+
+def read_proteins(path, names=None):
+    """{name: residues} of a FASTA file, or only of the proteins with these names. The first of a name wins."""
+    found, letters = {}, None
+    with open(path) as f:
+        for line in f:
+            if line.startswith(">"):
+                name = (line[1:].split() or [""])[0]
+                letters = found.setdefault(name, []) if name not in found and (names is None or name in names) else None
+            elif letters is not None:
+                letters.append("".join(line.split()))
+    return {name: "".join(letters) for name, letters in found.items()}
+
+
+def share_out(proteins, most):
+    """At most this many groups of (name, residues), of about the same total length"""
+    groups = [[0, []] for _ in range(min(most, len(proteins)))]
+    for item in sorted(proteins.items(), key=lambda p: -len(p[1])):
+        least = min(groups, key=lambda g: g[0])
+        least[0] += len(item[1])
+        least[1].append(item)
+    return [g[1] for g in groups]
+
+
+def model_residues(path, names):
+    """{name: residues} of these models in a BATH model file: the consensus letter on the line of each position"""
+    found, letters = {}, None
+    with open(path) as f:
+        for line in f:
+            if line.startswith("NAME "):
+                name = line.split()[1]
+                letters = found.setdefault(name, []) if name in names else None
+            elif letters is not None:
+                c = line.split()
+                if len(c) == 26 and c[0].isdigit():     # position, 20 scores, MAP, CONS, RF, MM, CS
+                    letters.append(c[22])
+    return {name: "".join(letters) for name, letters in found.items()}
 
 
 def blastx_then_bath(tools, query, proteins, tmp, threads=1):
@@ -209,38 +268,30 @@ def blastx_then_bath(tools, query, proteins, tmp, threads=1):
     names = {h["name"] for h in limit_depth(hits, 30)}
     if not names:
         return []
-    picked = Path(tmp) / "picked.fa"
-    if pick_proteins(proteins, names, picked) < len(names):
+    proteins_found = read_proteins(proteins, names)
+    if len(proteins_found) < len(names):
         raise ToolFailed(f"{Path(proteins).name} does not have all the proteins that blastx found. Is its BLAST database out of date?")
+    picked = Path(tmp) / "picked.fa"
+    picked.write_text("".join(f">{name}\n{residues}\n" for name, residues in proteins_found.items()))
     return bathsearch(second, query, picked, tmp, threads)
 
 
-def pick_proteins(source, names, target):
-    """Copy the proteins with these names, each once, and count them"""
-    left, keep = set(names), False
-    with open(source) as f, open(target, "w") as out:
-        for line in f:
-            if line.startswith(">"):
-                name = (line[1:].split() or [""])[0]
-                keep = name in left
-                left.discard(name)
-            if keep:
-                out.write(line)
-    return len(names) - len(left)
+def _bath_rows(table):
+    return [line.split() for line in table.split("\n") if line.strip() and not line.startswith("#")]
 
 
-def parse_bath(table, alignments):
-    sequences = _bath_sequences(alignments)
+def bath_names(table):
+    return {f[3] for f in _bath_rows(table)}
+
+
+def parse_bath(table, proteins):
+    """`proteins` is {name: residues}. A model made from one protein has one position for each residue."""
     records = []
-    for line in table.split("\n"):
-        if not line.strip() or line.startswith("#"):
-            continue
-        f = line.split()
+    for f in sorted(_bath_rows(table), key=lambda f: (float(f[11]), -float(f[12]))):     # E-value, then score
         name, size, hfrom, hto, afrom, ato = f[3], int(f[5]), int(f[6]), int(f[7]), int(f[9]), int(f[10])
-        residues = sequences.get((name, hfrom, hto, afrom, ato))
-        if residues is None or len(residues) != hto - hfrom + 1:
-            raise ToolFailed(f"Could not read the BATH alignment of {name}")
-        parts, sequence = place_codons(f[17], residues, afrom, ato)
+        if len(proteins.get(name, "")) != size:
+            raise ToolFailed(f"The BATH model of {name} does not have the length of the protein")
+        parts, sequence = place_codons(f[17], proteins[name][hfrom - 1:hto].upper(), afrom, ato)
         if not parts:
             continue
         r = {"start": min(afrom, ato), "end": max(afrom, ato), "name": name, "score": float(f[11]), "oStrand": "+" if afrom <= ato else "-",
@@ -250,31 +301,7 @@ def parse_bath(table, alignments):
             r["shifts"] = [p[0] for p in parts[1:]]
             r["start"], r["end"] = min(r["exon_starts"]), max(r["exon_ends"])
         records.append(r)
-    return sorted(records, key=lambda r: r["score"])
-
-
-def _bath_sequences(text):
-    """{(protein, from, to, first base, last base): the aligned part of the protein}, from the alignments BATH prints"""
-    found, name, key, letters = {}, "", None, []
-
-    def done():
-        if key:
-            found[key] = "".join(letters).upper()
-
-    for line in text.split("\n"):
-        f = line.split()
-        if line.startswith("Query:"):
-            done()
-            name, key, letters = f[1], None, []
-        elif len(f) > 10 and f[0] in "!?" and len(f[0]) == 1:
-            done()
-            # flag score bias E-value hmm-from hmm-to [. ali-from ali-to ..
-            key, letters = (name, int(f[4]), int(f[5]), int(f[7]), int(f[8])), []
-        elif key and len(f) > 2 and f[1].isdigit() and f[-1].isdigit() and all(len(c) == 1 for c in f[2:-1]) and \
-                (f[0] == name or f[0].endswith("...") and name.startswith(f[0][:-3])):       # long names are cut
-            letters += [c for c in f[2:-1] if c != "."]
-    done()
-    return found
+    return records
 
 
 def place_codons(cigar_text, residues, first, last):

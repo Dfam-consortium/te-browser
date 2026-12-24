@@ -35,7 +35,7 @@ A protein that only BATH would find is then missed. To search with BATH alone, y
     bathbuild --fs proteins.bhmm proteins.fa
     te-report consensus.fa --proteins proteins.bhmm
 
-This saves making them each time, but not loading them: we estimate 17 minutes for each search of a library of 18,000 proteins, against 11 seconds with `both`. More threads do not help. The file takes about 400 times the space of the proteins.
+This saves making them each time, but not loading them: we estimate 17 minutes for each search of a library of 18,000 proteins, against 2 to 7 seconds with `both` and 8 threads. More threads do not help there, as they do when `te-report` makes the models itself. The file takes about 400 times the space of the proteins.
 
 `--bed FILE` adds your own features of the consensus.
 

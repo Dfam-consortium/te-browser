@@ -109,7 +109,7 @@ class Results(unittest.TestCase):
             with mock.patch.object(search, "blastx_hits") as first, mock.patch.object(search, "bathsearch", return_value=["r"]) as second:
                 first.return_value = [hit("A#LINE"), hit("C"), hit("C")]
                 self.assertEqual(search.blastx_then_bath(("x", "y"), "q", lib, tmp), ["r"])
-                self.assertEqual(second.call_args[0][2].read_text(), ">A#LINE one\nMK\nVL\n>C\nKK\n")
+                self.assertEqual(second.call_args[0][2].read_text(), ">A#LINE\nMKVL\n>C\nKK\n")
                 first.return_value = [hit("D")]
                 with self.assertRaisesRegex(search.ToolFailed, "out of date"):
                     search.blastx_then_bath(("x", "y"), "q", lib, tmp)
@@ -135,16 +135,35 @@ class Results(unittest.TestCase):
     def test_bath(self):
         name = "A_very_long_protein_name#DNA/TcMar"
         table = f"# hit\n 1 consensus - {name} - 30 5 7 500 101 108 2e-11 31.0 0.0 28.08 1 0 4M1B4M\n"
-        text = f"""Query:  {name}  [M=30]
- !   31.0   0.0     2e-11        5       7 ..      101      108 ..      1      0      500   0.80
-  A_very_long_prote...    5   m    .   k   6
-                          Y   G    P
-            consensus   101  ATG  AAA  A-G  106
-  A_very_long_prote...    7   v   7
-Internal pipeline statistics summary:
-"""
-        r, = search.parse_bath(table, text)
+        r, = search.parse_bath(table, {name: "AAAAmkvAAA" + "A" * 20})
         self.assertEqual((r["name"], r["score"], r["exon_starts"], r["exon_ends"], r["shifts"], r["oSequence"]), (name, 2e-11, [101, 106], [103, 108], [106], "MV"))
+        ties = "".join(f"1 consensus - {n} - 3 1 3 500 {a} {a + 8} 0 {bits} 0.0 28.08 0 0 9M\n" for n, a, bits in (("A", 1, 90), ("B", 20, 1200)))
+        self.assertEqual([r["name"] for r in search.parse_bath(ties, {"A": "MKV", "B": "MKV"})], ["B", "A"])       # the better score first
+        with self.assertRaisesRegex(search.ToolFailed, "length"):
+            search.parse_bath(table, {name: "MKV"})
+
+    def test_share_out(self):
+        groups = search.share_out({"a": "M" * 9, "b": "M" * 5, "c": "M" * 4, "d": "M"}, 2)
+        self.assertEqual([[n for n, _ in g] for g in groups], [["a", "d"], ["b", "c"]])
+        self.assertEqual((len(search.share_out({"a": "M"}, 8)), search.share_out({}, 8)), (1, []))
+
+    def test_stops_in_proteins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib = Path(tmp) / "p.fa"
+            lib.write_text(">A\nMK*V-L*\n>B\n*\n")
+            (Path(tmp) / "bathbuild").touch()
+            with mock.patch.object(search, "run"), mock.patch.object(search, "bath_table", return_value=""), \
+                    mock.patch.object(search, "parse_bath", return_value=[]) as parse:
+                search.bathsearch(mock.Mock(path=f"{tmp}/bathsearch"), "q", lib, tmp, 4)
+            self.assertEqual(parse.call_args[0][1], {"A": "MKXVXL"})
+
+    def test_model_residues(self):
+        scores = " 1.0" * 20
+        model = "NAME  {0}\nHMM  A C\n    1 " + scores + " - m - - -\n   " + scores + "\n   0.1 * 0.2\n    2 " + scores + " - K - - -\n//\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.bhmm"
+            path.write_text(model.format("A") + model.format("B"))
+            self.assertEqual(search.model_residues(path, {"B"}), {"B": "mK"})
 
 
 class Programs(Folder):
