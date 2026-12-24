@@ -17,7 +17,20 @@ test('SVA_F, as the Dfam API returns it', () => {
     const s = findStructures(track.features.map(f => ({a: [f.pstart, f.pend], b: [f.sstart, f.send], inverted: f.strand === '-'})), 1375)
     assert.equal(s.filter(x => x.kind === 'tandem').length, 1)
 })
-test('two touching copies are a tandem duplication', () => assert.deepEqual(names([d(100, 400, 402, 702)]), ['Tandem, ~302 bp unit × 2.0']))
+test('two touching copies are a tandem duplication', () => assert.deepEqual(names([d(100, 400, 402, 702)]), ['Tandem, ~302 bp unit × 2']))
+test('a dimer with one longer half has two copies, not a part of a third', () => {
+    const aluY = 'GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGGGAGGCCGAGGCGGGCGGATCACGAGGTCAGGAGATCGAGACCATCCTGGCTAACACGGTGAAACCCCGTCTCTACTAAAAATACAAAAAATTAGCCGGGCGTGGTGGCGGGCGCCTGTAGTCCCAGCTACTCGGGAGGCTGAGGCAGGAGAATGGCGTGAACCCGGGAGGCGGAGCTTGCAGTGAGCCGAGATCGCGCCACTGCACTCCAGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+    const [s, ...more] = findStructures([d(1, 132, 135, 297)], aluY)
+    assert.equal(more.length, 0)
+    assert.deepEqual([s.start, s.end, s.units], [1, 297, [{start: 1, end: 132}, {start: 135, end: 297}]])
+    assert.equal(describeStructure(s), 'Tandem, ~134 bp unit × 2')
+})
+test('one alignment does not hide a third unit, whole or in part', () => {
+    let x = 7; const rnd = n => Array.from({length: n}, () => 'ACGT'[(x = x * 16807 % 2147483647) % 4]).join('')
+    const u = rnd(100), found = (pair, s) => findStructures([pair], rnd(50) + s + rnd(50)).map(describeStructure)
+    assert.deepEqual(found(d(50, 170, 150, 270), u + u + u.slice(0, 20)), ['Tandem, ~100 bp unit × 2.2'])
+    assert.deepEqual(found(d(50, 250, 250, 450), u.repeat(4)), ['Tandem, ~100 bp unit × 4.0'])
+})
 test('unrelated neighbouring arrays stay apart', () => {
     assert.deepEqual(names([d(0, 90, 10, 100), d(110, 310, 143, 343)]), ['Tandem, ~10 bp unit × 10', 'Tandem, ~33 bp unit × 7'])
 })

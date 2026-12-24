@@ -17,6 +17,7 @@ const median = v => [...v].sort((a, b) => a - b)[v.length >> 1]
  * @returns [{kind, start, end, pairs, ...}] by position:
  *   tandem      {period, copies, mixed}   units touching or overlapping; mixed: some are reversed.
  *                                         period is undefined when it cannot be told
+ *                                         units: [{start, end}] when there are just two
  *   palindrome  {}                        reads the same on both strands
  *   repeat      {copies: [{start, end, reversed}], terminal}   two or more separate copies
  */
@@ -99,7 +100,9 @@ export function findStructures(pairs, consensus) {
         const {period} = measure(t)
         // A collapsed record stops one unit short, because it covers only the first half of each pair
         if (period && !shifts.length && end + period <= length + 2 && similarity(sequence, end - period, end, period) >= 0.6) end = Math.min(length, end + period)
-        out.push({kind: 'tandem', start, end, period, copies: period && (end - start) / period, mixed: !!t.mixed, pairs: t.pairs})
+        const units = !t.mixed && twoUnits(t.pairs, period)
+        if (units) out.push({kind: 'tandem', start, end, period: units[1].start - units[0].start, copies: 2, units, mixed: false, pairs: t.pairs})
+        else out.push({kind: 'tandem', start, end, period, copies: period && (end - start) / period, mixed: !!t.mixed, pairs: t.pairs})
     }
 
     // Palindromes: a stretch aligned to its own reverse complement
@@ -150,6 +153,17 @@ export function findStructures(pairs, consensus) {
 const shift = p => ((p.b[0] - p.a[0]) + (p.b[1] - p.a[1])) / 2
 const shortest = t => Math.min(...t.pairs.map(shift).filter(s => s > 0))     // Infinity for collapsed records
 
+/**
+ * The two copies of a tandem duplication, or nothing if the array may have more. One copy can be longer than
+ * the other (as in Alu, a dimer), so dividing the length by the unit would give a part of a third.
+ * An array of more than two units aligns to itself over more than one, so that its pairs overlap.
+ */
+function twoUnits(pairs, period) {
+    const {a, b} = pairs.reduce((x, y) => size(y.a) > size(x.a) ? y : x), unit = b[0] - a[0]
+    if (overlap(a, b) > 0.05 * unit || period < 0.75 * unit) return      // each half may itself be several units
+    if (pairs.every(p => !p.inverted && reciprocal(p.a, a) >= 0.7 && reciprocal(p.b, b) >= 0.7)) return [a, b].map(([start, end]) => ({start, end}))
+}
+
 /** Fraction of [from, to) that matches the sequence `lag` positions later */
 function similarity(s, from, to, lag) {
     let same = 0
@@ -199,7 +213,7 @@ function unit(shifts) {
 
 export function describeStructure(s) {
     const bp = n => `${Math.round(n).toLocaleString('en-US')} bp`
-    if (s.kind === 'tandem') return `Tandem, ${s.period ? `~${bp(s.period)} unit × ${s.copies.toFixed(s.copies < 5 ? 1 : 0)}` : `${bp(s.end - s.start)}, unit unclear`}${s.mixed ? ', both directions' : ''}`
+    if (s.kind === 'tandem') return `Tandem, ${s.period ? `~${bp(s.period)} unit × ${s.units ? s.units.length : s.copies.toFixed(s.copies < 5 ? 1 : 0)}` : `${bp(s.end - s.start)}, unit unclear`}${s.mixed ? ', both directions' : ''}`
     if (s.kind === 'palindrome') return `Palindrome, ${bp(s.end - s.start)}`
     const sizes = s.copies.map(c => c.end - c.start), lo = Math.min(...sizes), hi = Math.max(...sizes)
     const len = hi - lo > 0.05 * hi ? `${lo}–${bp(hi)}` : bp(hi), mixed = s.copies.some(c => c.reversed)

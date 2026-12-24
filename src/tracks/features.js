@@ -550,7 +550,8 @@ export class SelfPairTrack extends FeatureTrack {
                 ctx.fillStyle = FORWARD
                 ctx.fillRect(x0, y, x1 - x0, BOX)
                 this.chevrons(ctx, '+', x0, x1, y, view)
-            } else for (let i = 0; i < s.copies - 0.05; i++) {
+            } else if (s.units) s.units.forEach((u, i) => arrow(u.start, u.end, false, i % 2 ? 0.6 : 1))
+            else for (let i = 0; i < s.copies - 0.05; i++) {
                 arrow(Math.round(s.start + i * s.period), Math.min(s.end, Math.round(s.start + (i + 1) * s.period)), false, i % 2 ? 0.6 : 1)
             }
         } else if (s.kind === 'palindrome') {
@@ -640,7 +641,8 @@ export class SelfPairTrack extends FeatureTrack {
     }
     describe(s) {
         const fields = [['Consensus', `${s.start + 1} to ${s.end}`]]
-        if (s.kind === 'repeat') s.copies.forEach((c, i) => fields.push([`Copy ${i + 1}`, `${c.start + 1} to ${c.end}${c.reversed ? ', reversed' : ''}`]))
+        const copies = s.kind === 'repeat' ? s.copies : s.units || []
+        copies.forEach((c, i) => fields.push([`Copy ${i + 1}`, `${c.start + 1} to ${c.end}${c.reversed ? ', reversed' : ''}`]))
         fields.push(['Alignments', s.pairs.length], ...identity(s.pairs))
         return {title: s.name, fields, copy: [['Copy sequence', () => (s.kind === 'repeat' ? s.copies : [s]).map(c => `>${this.browser.name}:${c.start + 1}-${c.end}\n${this.browser.consensus.slice(c.start, c.end)}\n`).join('')]]}
     }
